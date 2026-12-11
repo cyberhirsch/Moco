@@ -76,7 +76,8 @@ final class ShotTests: XCTestCase {
 
     func testNearestStop() {
         let capability = SettingCapability(values: CameraSetting.aperture.standardValues, range: CameraSetting.aperture.standardRange)
-        XCTAssertEqual(capability.nearest(3.0), 2.8)
+        XCTAssertEqual(capability.nearest(2.9), 2.8)
+        XCTAssertEqual(capability.nearest(3.0), 3.2)          // nearest in stops, not in f-numbers
         XCTAssertEqual(capability.nearest(99), 22)
         XCTAssertEqual(CameraSetting.shutter.format(1.0 / 50), "1/50")
         XCTAssertEqual(CameraSetting.whiteBalance.format(5630), "5600 K")
