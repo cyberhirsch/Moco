@@ -3,7 +3,7 @@
 [![CI](https://github.com/cyberhirsch/Moco/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberhirsch/Moco/actions/workflows/ci.yml)
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-Open-source motion control for the **Zeapon AXIS** motorized camera slider (AXIS 80 / 100 / 120 Pro) and the **PONS** pan/tilt head: a macOS app with a keyframe timeline and curve editor, plus a documented Bluetooth LE protocol so others can build their own tools.
+Open-source motion control for the **Zeapon AXIS** motorized camera slider (developed for the AXIS 120 Pro) and the **PONS** pan/tilt head: a macOS app with a keyframe timeline and curve editor, plus a documented Bluetooth LE protocol so others can build their own tools.
 
 An independent alternative to the Zeapon Lab phone app, for people who want to run slide, pan and tilt from a computer, edit moves as curves, and (planned) control a Sony Alpha / FX camera in the same timeline.
 
