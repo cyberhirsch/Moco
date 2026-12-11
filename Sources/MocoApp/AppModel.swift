@@ -2,6 +2,9 @@ import AppKit
 import MocoKit
 import SwiftUI
 
+/// SwiftUI has its own `Axis`; in this app the word always means a rig axis.
+typealias Axis = MocoKit.Axis
+
 /// State of one window: the shot being edited, the rig, the camera and playback.
 @MainActor
 final class AppModel: ObservableObject {
@@ -25,7 +28,7 @@ final class AppModel: ObservableObject {
     @Published var canUndo = false
     @Published var canRedo = false
     @Published var snap = true
-    @Published var log: [String] = []
+    @Published var logLines: [String] = []
 
     /// The demo rig: simulated slider, PONS and camera. Real links replace these behind the same types.
     let rig: Rig
@@ -126,8 +129,8 @@ final class AppModel: ObservableObject {
 
     private func append(_ entry: LogEntry) {
         let arrow = entry.direction == .tx ? "->" : (entry.direction == .rx ? "<-" : "--")
-        log.append("\(entry.device.rawValue) \(arrow) \(entry.text)")
-        if log.count > 400 { log.removeFirst(200) }
+        logLines.append("\(entry.device.rawValue) \(arrow) \(entry.text)")
+        if logLines.count > 400 { logLines.removeFirst(200) }
     }
 
     // MARK: playback
