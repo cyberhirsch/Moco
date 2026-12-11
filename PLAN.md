@@ -132,7 +132,7 @@ macOS build published as a GitHub release (signing and notarisation need an Appl
 - Native apps, separate repositories, macOS first (2026-12-11).
 - Public open-source release through GitHub (2026-12-11).
 - First hardware test: 2026-12-14 on a MacBook Pro M5.
-- Open: licence (MIT or Apache-2.0 recommended), repository names.
+- Licence: MIT (2026-12-11).
 
 ## 7. Not in scope
 

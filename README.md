@@ -48,4 +48,4 @@ The tools in this repository cannot send firmware-update commands. That block is
 
 ## Licence
 
-Not chosen yet. Until a licence file is added, all rights are reserved.
+[MIT](LICENSE).
