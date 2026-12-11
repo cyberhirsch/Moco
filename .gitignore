@@ -1,0 +1,13 @@
+# vendor app, decompiled sources and analysis scratch: never published
+re/
+# probe
+probe/logs/
+.venv/
+__pycache__/
+*.pyc
+# macOS / Xcode / SwiftPM
+.DS_Store
+.build/
+DerivedData/
+*.xcuserstate
+xcuserdata/
