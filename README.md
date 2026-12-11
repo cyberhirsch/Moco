@@ -1,10 +1,29 @@
 # Moco
 
-Open-source motion control for the Zeapon AXIS slider and PONS head, with Sony camera control, for macOS.
+[![CI](https://github.com/cyberhirsch/Moco/actions/workflows/ci.yml/badge.svg)](https://github.com/cyberhirsch/Moco/actions/workflows/ci.yml)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-blue.svg)](LICENSE)
 
-**Status: early.** Nothing here has been tested on hardware yet. The Bluetooth protocol was worked out from the vendor's Android app for interoperability with hardware we own; it is unofficial and may be wrong in places. Use at your own risk, and keep a hand near the power switch.
+Open-source motion control for the **Zeapon AXIS** motorized camera slider (AXIS 80 / 100 / 120 Pro) and the **PONS** pan/tilt head: a macOS app with a keyframe timeline and curve editor, plus a documented Bluetooth LE protocol so others can build their own tools.
+
+An independent alternative to the Zeapon Lab phone app, for people who want to run slide, pan and tilt from a computer, edit moves as curves, and (planned) control a Sony Alpha / FX camera in the same timeline.
+
+## Status
+
+Early. **Nothing here has been tested on hardware yet.**
+
+| Part | State |
+|---|---|
+| Bluetooth LE protocol for AXIS slider and PONS head ([docs/PROTOCOL.md](docs/PROTOCOL.md)) | Written from the vendor app's code, unconfirmed on a device |
+| Hardware probe (Python, [probe/](probe/README.md)) | Works against its simulator; first hardware test pending |
+| macOS app on the simulated demo rig | Builds and passes its tests in CI; not yet reviewed on screen |
+| macOS app on the real slider and head over Bluetooth | Written, never run against hardware |
+| Sony camera control (FX30, A7C II, A7 III) | Planned; the camera is simulated for now |
+
+The protocol was worked out from the vendor's Android app for interoperability with hardware we own. It is unofficial and may be wrong in places. Use at your own risk, and keep a hand near the power switch.
 
 Not affiliated with Zeapon or Sony.
+
+If you own this hardware and want to help, running the [probe](probe/README.md) and sending the log files is the most useful thing you can do.
 
 ## The app
 
