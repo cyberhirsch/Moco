@@ -4,7 +4,7 @@ import XCTest
 /// Whole sequences against the simulated slider, PONS and camera.
 @MainActor
 final class RigTests: XCTestCase {
-    struct Bench {
+    @MainActor struct Bench {
         let sliderLink = SimLink(kind: .slider)
         let ponsLink = SimLink(kind: .pons)
         let slider: ZeaponDevice
@@ -12,7 +12,7 @@ final class RigTests: XCTestCase {
         let rig: Rig
         let camera = SimCamera()
 
-        @MainActor init() {
+        init() {
             sliderLink.replyDelay = .milliseconds(2)
             ponsLink.replyDelay = .milliseconds(2)
             sliderLink.travelTime = 0.05

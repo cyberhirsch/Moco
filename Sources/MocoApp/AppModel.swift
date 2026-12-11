@@ -1,0 +1,302 @@
+import AppKit
+import MocoKit
+import SwiftUI
+
+/// State of one window: the shot being edited, the rig, the camera and playback.
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var shot = Shot.demo
+    @Published var playhead: Double = 0
+    @Published var selection: TrackTarget = .axis(.slide)
+    @Published var selectedKey: Keyframe.ID?
+    @Published var positions: [Axis: Double] = [:]
+    @Published var measured: [Axis: Bool] = [:]
+    @Published var battery: [DeviceKind: Int] = [:]
+    @Published var deviceOpen: [DeviceKind: Bool] = [:]
+    @Published var linked = false
+    @Published var cameraValues: [CameraSetting: Double] = [:]
+    @Published var cameraConnected = false
+    @Published var isRecording = false
+    @Published var framesTaken = 0
+    @Published var playerState: Player.State = .idle
+    @Published var strategy: Player.Strategy = .streamedSpeed { didSet { player.strategy = strategy } }
+    @Published var whiteBalanceLocked = false
+    @Published var message: String?
+    @Published var canUndo = false
+    @Published var canRedo = false
+    @Published var snap = true
+    @Published var log: [String] = []
+
+    /// The demo rig: simulated slider, PONS and camera. Real links replace these behind the same types.
+    let rig: Rig
+    let camera: Camera
+    let player: Player
+    let rigName = "Demo rig"
+
+    /// Control deflections -1...1 the user is holding right now.
+    var jogDemand: [Axis: Double] = [:]
+    private var jogApplied: [Axis: Double] = [:]
+    private var loop: Task<Void, Never>?
+    private var undoStack: [Shot] = []
+    private var redoStack: [Shot] = []
+    private var editing = false
+
+    init() {
+        let slider = ZeaponDevice(kind: .slider, link: SimLink(kind: .slider))
+        let pons = ZeaponDevice(kind: .pons, link: SimLink(kind: .pons))
+        rig = Rig(slider: slider, pons: pons)
+        camera = SimCamera()
+        player = Player(rig: rig, camera: camera)
+        for device in [slider, pons] {
+            device.log = { [weak self] entry in self?.append(entry) }
+        }
+        player.onChange = { [weak self] in self?.playerChanged() }
+    }
+
+    // MARK: lifecycle
+
+    func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            await self?.connect()
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.tick()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    func connect() async {
+        do {
+            try await rig.connect()
+            try await camera.connect()
+            for device in rig.devices {
+                battery[device.kind] = try await device.info().battery
+            }
+        } catch {
+            message = "Couldn't connect: \(error)"
+        }
+        refresh()
+    }
+
+    func disconnect(_ kind: DeviceKind) {
+        Task {
+            await player.stop()
+            await (kind == .slider ? rig.slider : rig.pons)?.close()
+            refresh()
+        }
+    }
+
+    func reconnect() {
+        Task { await connect() }
+    }
+
+    private func tick() async {
+        refresh()
+        guard !player.state.isBusy else { return }
+        for axis in Axis.allCases {
+            let want = jogDemand[axis] ?? 0
+            if want != (jogApplied[axis] ?? 0) {
+                jogApplied[axis] = want
+                do { try await rig.jog(axis, deflection: want) } catch { message = "Jog failed: \(error)" }
+            }
+        }
+    }
+
+    private func refresh() {
+        for axis in Axis.allCases {
+            positions[axis] = rig.position(axis)
+            measured[axis] = rig.isMeasured(axis)
+        }
+        deviceOpen[.slider] = rig.slider?.isOpen ?? false
+        deviceOpen[.pons] = rig.pons?.isOpen ?? false
+        linked = rig.isLinked
+        cameraConnected = camera.isConnected
+        isRecording = camera.isRecording
+        framesTaken = camera.framesTaken
+        for setting in CameraSetting.allCases { cameraValues[setting] = camera.value(setting) }
+    }
+
+    private func playerChanged() {
+        playerState = player.state
+        if player.state.isBusy { playhead = player.time }
+        if case .failed(let reason) = player.state { message = "Playback stopped: \(reason)" }
+    }
+
+    private func append(_ entry: LogEntry) {
+        let arrow = entry.direction == .tx ? "->" : (entry.direction == .rx ? "<-" : "--")
+        log.append("\(entry.device.rawValue) \(arrow) \(entry.text)")
+        if log.count > 400 { log.removeFirst(200) }
+    }
+
+    // MARK: playback
+
+    var isBusy: Bool { playerState.isBusy }
+
+    func preview() { player.play(shot, record: false) }
+    func runAndRecord() { player.play(shot, record: shot.mode == .video) }
+    func backToStart() { playhead = 0; player.seek(shot, to: 0) }
+    func seekRig() { player.seek(shot, to: playhead) }
+
+    func stopAll() {
+        jogDemand = [:]
+        jogApplied = [:]
+        Task { await player.stop(); refresh() }
+    }
+
+    // MARK: values and ranges
+
+    func currentValue(_ target: TrackTarget) -> Double {
+        switch target {
+        case .axis(let axis): return positions[axis] ?? 0
+        case .camera(let setting): return cameraValues[setting] ?? 0
+        }
+    }
+
+    func range(_ target: TrackTarget) -> ClosedRange<Double> {
+        switch target {
+        case .axis(let axis): return rig.calibration[axis]?.range ?? 0...1
+        case .camera(let setting): return camera.capability(setting).range
+        }
+    }
+
+    /// Stepped camera settings are spaced in stops, so they sit on a log scale.
+    private func isLog(_ target: TrackTarget) -> Bool { target.isStepped }
+
+    /// 0...1 inside the target's range, for drawing.
+    func normalized(_ target: TrackTarget, _ value: Double) -> Double {
+        let r = range(target)
+        let v = min(max(value, r.lowerBound), r.upperBound)
+        if isLog(target) { return (log(v) - log(r.lowerBound)) / (log(r.upperBound) - log(r.lowerBound)) }
+        return (v - r.lowerBound) / (r.upperBound - r.lowerBound)
+    }
+
+    func denormalized(_ target: TrackTarget, _ fraction: Double) -> Double {
+        let r = range(target)
+        let f = min(max(fraction, 0), 1)
+        let value = isLog(target)
+            ? exp(log(r.lowerBound) + f * (log(r.upperBound) - log(r.lowerBound)))
+            : r.lowerBound + f * (r.upperBound - r.lowerBound)
+        if case .camera(let setting) = target { return camera.capability(setting).nearest(value) }
+        return value
+    }
+
+    func format(_ target: TrackTarget, _ value: Double) -> String {
+        switch target {
+        case .axis(let axis): return String(format: axis == .slide ? "%.0f %@" : "%.1f%@", value, axis.unit)
+        case .camera(let setting): return setting.format(value)
+        }
+    }
+
+    /// Frame grid for snapping: timelapse frames, or 25 per second.
+    func snapped(_ time: Double) -> Double {
+        let clamped = min(max(time, 0), shot.duration)
+        guard snap else { return clamped }
+        let step = shot.mode == .timelapse && shot.frameCount > 1 ? shot.duration / Double(shot.frameCount - 1) : 1.0 / 25
+        return min((clamped / step).rounded() * step, shot.duration)
+    }
+
+    // MARK: editing with undo
+
+    func beginEdit() {
+        guard !editing else { return }
+        editing = true
+        pushUndo()
+    }
+
+    func endEdit() { editing = false }
+
+    func edit(_ change: (inout Shot) -> Void) {
+        if !editing { pushUndo() }
+        change(&shot)
+    }
+
+    private func pushUndo() {
+        undoStack.append(shot)
+        if undoStack.count > 200 { undoStack.removeFirst() }
+        redoStack.removeAll()
+        canUndo = true
+        canRedo = false
+    }
+
+    func undo() {
+        guard let previous = undoStack.popLast() else { return }
+        redoStack.append(shot)
+        shot = previous
+        canUndo = !undoStack.isEmpty
+        canRedo = true
+    }
+
+    func redo() {
+        guard let next = redoStack.popLast() else { return }
+        undoStack.append(shot)
+        shot = next
+        canUndo = true
+        canRedo = !redoStack.isEmpty
+    }
+
+    // MARK: keyframes
+
+    var keyTolerance: Double { max(shot.duration / 600, 0.02) }
+
+    func hasKey(_ target: TrackTarget) -> Bool {
+        shot.track(target)?.keyframe(at: playhead, tolerance: keyTolerance) != nil
+    }
+
+    /// Adds a keyframe at the playhead with the live value, or removes the one that is there.
+    func toggleKey(_ target: TrackTarget) {
+        let time = playhead, tolerance = keyTolerance, value = currentValue(target)
+        edit { shot in
+            shot.edit(target) { track in
+                if let key = track.keyframe(at: time, tolerance: tolerance) {
+                    track.removeKey(key.id)
+                } else {
+                    track.setKey(time: time, value: value, tolerance: tolerance)
+                }
+            }
+        }
+        selection = target
+    }
+
+    func setCamera(_ setting: CameraSetting, to value: Double) {
+        Task {
+            do { try await camera.set(setting, to: value) } catch { message = "Couldn't set \(setting.title.lowercased()): \(error)" }
+            refresh()
+        }
+        let target = TrackTarget.camera(setting)
+        if hasKey(target) {
+            let time = playhead, tolerance = keyTolerance
+            let accepted = camera.capability(setting).nearest(value)
+            edit { $0.edit(target) { $0.setKey(time: time, value: accepted, tolerance: tolerance) } }
+        }
+    }
+
+    /// Reads the current white balance and fixes it as a Kelvin value.
+    func lockWhiteBalance(_ on: Bool) {
+        whiteBalanceLocked = on
+        if on { setCamera(.whiteBalance, to: camera.value(.whiteBalance)) }
+    }
+
+    // MARK: files
+
+    func save() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = shot.name + ".moco.json"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do { try shot.encoded().write(to: url) } catch { message = "Couldn't save: \(error.localizedDescription)" }
+    }
+
+    func open() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.json]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            let loaded = try Shot.decoded(from: Data(contentsOf: url))
+            edit { $0 = loaded }
+            playhead = 0
+        } catch {
+            message = "Couldn't open that file: \(error.localizedDescription)"
+        }
+    }
+}
