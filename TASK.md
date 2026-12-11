@@ -107,11 +107,11 @@ Each gap has one place in code, a simulated value so the app works now, and the 
 | `units` | steps per mm (slide), per degree (pan, tilt) | 1000 / mm, 100 / degree | probe step 7 |
 | `limits` | travel limits per axis | 0 to 1200 mm, ±180°, ±45° | probe step 6, 7 |
 | `direction` | physical meaning of direction 1 and 2 | 1 = positive | probe step 6 |
-| `speed-unit` | speed value to mm/s and degrees/s | linear | probe step 7 |
+| `speed-unit` | speed value to mm/s and degrees/s | linear | probe step 7, 9 |
 | `jog-keepalive` | whether jog must be repeated to keep moving | not needed | probe step 6 |
-| `jog-rate` | how often jog speed can be updated, and how smoothly | 20 Hz | new probe step, to be written |
-| `position-feedback` | whether position is reported while moving | only on stop; estimated between | probe step 4, new probe step |
-| `absolute-step` | whether a stored point accepts a position the device did not report itself | accepted | new probe step, to be written |
+| `jog-rate` | how often jog speed can be updated, and how smoothly | 20 Hz | probe step 9 |
+| `position-feedback` | whether position is reported while moving | only on stop; estimated between | probe step 4, 9 |
+| `absolute-step` | whether a stored point accepts a position the device did not report itself | accepted | probe step 10 |
 | `link-loss` | what an axis does when the link drops mid-move | keeps moving | probe, with care |
 | `link-handshake` | replies to the slider and PONS announcements, and whether a run needs them | echoed, needed | probe step 8 |
 | `start-skew` | time between slider and PONS starting a run | 100 ms | probe step 8 |

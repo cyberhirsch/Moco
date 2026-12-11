@@ -75,7 +75,7 @@ class Device:
         addr = self.addr_of(axis)
         self.moving[addr or 0] = direction
         await self.send(proto.b_jog(direction, proto.jog_speed(self.kind, pct)), addr,
-                        f"jog {axis} dir {direction} at {pct} %")
+                        f"jog {axis} dir {direction} at {pct:.1f} %")
 
     async def stop(self, axis: str, direction: int = 1) -> bytes | None:
         """Stop the axis. Returns its 4-byte position, or None without a reply."""

@@ -113,7 +113,30 @@ python -m zprobe run
 Watch whether slide, pan and tilt start together and end together.
 Then try `python -m zprobe point speed --pct 50` and `run` again: the run should take longer.
 
-**9. Slider alone** (optional): repeat step 8 with `--dev slider` on every command.
+**9. Speed stream** (decides whether the app can play free curves)
+
+```
+python -m zprobe stream slide --hz 20
+python -m zprobe stream slide --hz 5
+python -m zprobe stream slide --hz 50
+python -m zprobe stream pan
+python -m zprobe stream tilt
+```
+
+The axis speeds up and slows down again over 4 s, steered by speed updates. Note for each run whether the
+motion is smooth or steps audibly, and whether the tool reports frames from the device during the move.
+
+**10. Computed position** (decides whether the app can send an axis to an exact position)
+
+```
+python -m zprobe abspoint slide --order big --delta 500
+```
+
+Use the byte order that gave sensible numbers in step 6 (`--order big` or `--order little`). The tool stores a
+point 500 steps from the current position, sends the axis there and stops it after 5 s whatever happens.
+It overwrites stored points. Repeat for `pan` and `tilt`.
+
+**11. Slider alone** (optional): repeat step 8 with `--dev slider` on every command.
 
 ## If something does not answer
 

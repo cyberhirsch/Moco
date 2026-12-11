@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import math
 import sys
 import time
 from pathlib import Path
@@ -313,6 +314,83 @@ async def cmd_raw(args) -> None:
             await asyncio.sleep(args.wait)
 
 
+async def cmd_stream(args) -> None:
+    """Can the app steer an axis with a stream of speed updates? (free curves)"""
+    confirm(args, f"The {args.axis} axis will MOVE for {args.seconds} s: speed rises to {args.pct} % and falls "
+                  f"back, updated {args.hz} times per second. Watch and listen for stutter.")
+    async with Rig(args, [AXIS_DEVICE[args.axis]]) as rig:
+        d = rig.of(args.axis)
+        before = await d.stop(args.axis, args.dir)
+        seen_before = len(d.box.seen)
+        period = 1.0 / args.hz
+        start = time.monotonic()
+        sent, late, integral, last_speed, last_t = 0, 0.0, 0.0, 0, start
+        while True:
+            now = time.monotonic()
+            t = now - start
+            integral += last_speed * (now - last_t)      # speed value x seconds actually commanded
+            last_t = now
+            if t >= args.seconds:
+                break
+            pct = max(args.pct * math.sin(math.pi * t / args.seconds), 1.0)   # half sine: 0 -> peak -> 0
+            last_speed = proto.jog_speed(d.kind, pct)
+            await d.jog(args.axis, args.dir, pct)
+            sent += 1
+            due = start + sent * period
+            late = max(late, time.monotonic() - due)
+            await asyncio.sleep(max(due - time.monotonic(), 0))
+        during = d.box.seen[seen_before:]
+        after = await d.stop(args.axis, args.dir)
+        rig.note(f"stream {args.axis}: {sent} updates in {args.seconds} s ({sent / args.seconds:.1f} per second, "
+                 f"asked {args.hz}); worst lateness of a write {1000 * late:.0f} ms")
+        kinds = sorted({body.hex()[:4] for _, _, body in during})
+        rig.note(f"frames from the device DURING the move: {len(during)}"
+                 + (f", starting with {kinds}" if kinds else " (so position is not reported while moving)"))
+        _delta(before, after)
+        if before and after and integral > 0:
+            for order in ("big", "little"):
+                diff = abs(int.from_bytes(after, order, signed=True) - int.from_bytes(before, order, signed=True))
+                rig.note(f"{diff / integral:.3f} steps per second for a speed value of 1 ({order}-endian)")
+        print("\nNow say what you saw: smooth, or stepping/stuttering? Repeat with --hz 5, 10, 20, 50.")
+
+
+async def cmd_abspoint(args) -> None:
+    """Does a stored point accept a position the device did not report itself?"""
+    confirm(args, f"The {args.axis} axis will MOVE: a point is stored {args.delta} steps away from the current "
+                  f"position ({args.order}-endian) and the axis is sent there. If the byte order is wrong the "
+                  f"target is far away, so the move is stopped after {args.wait} s whatever happens. "
+                  "Run 'jog' and 'calib' first so the byte order is known. Stored points are overwritten.")
+    async with Rig(args, [AXIS_DEVICE[args.axis]]) as rig:
+        d = rig.of(args.axis)
+        addr = d.addr_of(args.axis)
+        here = await d.stop(args.axis)
+        if here is None:
+            sys.exit("No position reply; nothing stored.")
+        start = int.from_bytes(here, args.order, signed=True)
+        target = (start + args.delta).to_bytes(4, args.order, signed=True)
+        await d.ask(proto.b_clean_points(), "03", "02", note="clean points")
+        await asyncio.sleep(0.3)
+        ok1 = await d.ask(proto.b_create_point(0, here, args.pct), "10", addr=addr, note="point 1 = where it is now")
+        ok2 = await d.ask(proto.b_create_point(1, target, args.pct), "10", addr=addr,
+                          note=f"point 2 = computed position {target.hex()}")
+        for label, r in (("point 1", ok1), ("point 2 (computed)", ok2)):
+            print(f"{label}: {'accepted' if r and r[1].hex().startswith('1001') else 'NOT confirmed'}")
+        r = await d.ask(proto.b_read_point(1), "0302", addr=addr, note="read point 2 back")
+        if r and len(r[1]) >= 9:
+            print(f"point 2 reads back as {r[1][5:9].hex()} (stored {target.hex()})")
+        try:
+            await d.send(proto.b_goto_point(2, 1), note="go to point 2")
+            await asyncio.sleep(args.wait)
+        finally:
+            after = await d.stop(args.axis)
+        if after:
+            end = int.from_bytes(after, args.order, signed=True)
+            rig.note(f"abspoint {args.axis}: started {start}, asked {start + args.delta}, ended {end} "
+                     f"(off by {end - (start + args.delta)} steps; moved {end - start})")
+            print("Off by a few steps = the firmware accepts computed positions. Did not move = it does not,"
+                  " or 'go to point' means something else.")
+
+
 # ---------------------------------------------------------------- arguments
 
 def build() -> argparse.ArgumentParser:
@@ -354,6 +432,22 @@ def build() -> argparse.ArgumentParser:
         s.add_argument("--ms", type=int, default=500, help="duration (default 500)")
         s.add_argument("--repeat-ms", type=int, default=0, help="re-send the jog this often (0 = send once)")
         s.set_defaults(fn=fn)
+
+    s = sub.add_parser("stream", parents=[common], help="steer an axis with a stream of speed updates")
+    s.add_argument("axis", choices=["slide", "pan", "tilt"])
+    s.add_argument("--dir", type=int, choices=[1, 2], default=1)
+    s.add_argument("--pct", type=float, default=15.0, help="peak speed in percent (default 15)")
+    s.add_argument("--seconds", type=float, default=4.0)
+    s.add_argument("--hz", type=float, default=20.0, help="speed updates per second (default 20)")
+    s.set_defaults(fn=cmd_stream)
+
+    s = sub.add_parser("abspoint", parents=[common], help="store a computed position as a point and go there")
+    s.add_argument("axis", choices=["slide", "pan", "tilt"])
+    s.add_argument("--delta", type=int, default=500, help="distance in steps, signed (default 500)")
+    s.add_argument("--order", choices=["big", "little"], required=True, help="byte order found with 'jog'")
+    s.add_argument("--pct", type=int, default=10, help="point speed in percent (default 10)")
+    s.add_argument("--wait", type=float, default=5.0, help="seconds before the safety stop (default 5)")
+    s.set_defaults(fn=cmd_abspoint)
 
     s = sub.add_parser("point", parents=[common, dev], help="keyframes: read, set, speed, goto, clean")
     s.add_argument("action", choices=["read", "set", "speed", "goto", "clean"])
