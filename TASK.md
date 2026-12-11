@@ -111,6 +111,7 @@ Each gap has one place in code, a simulated value so the app works now, and the 
 | `jog-keepalive` | whether jog must be repeated to keep moving | not needed | probe step 6 |
 | `jog-rate` | how often jog speed can be updated, and how smoothly | 20 Hz | new probe step, to be written |
 | `position-feedback` | whether position is reported while moving | only on stop; estimated between | probe step 4, new probe step |
+| `absolute-step` | whether a stored point accepts a position the device did not report itself | accepted | new probe step, to be written |
 | `link-loss` | what an axis does when the link drops mid-move | keeps moving | probe, with care |
 | `link-handshake` | replies to the slider and PONS announcements, and whether a run needs them | echoed, needed | probe step 8 |
 | `start-skew` | time between slider and PONS starting a run | 100 ms | probe step 8 |

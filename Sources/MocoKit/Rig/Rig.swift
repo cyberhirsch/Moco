@@ -167,6 +167,7 @@ public final class Rig {
         let positive = wanted > 0
         let direction = positive == cal.directionOneIsPositive ? 1 : 2
         if let m = motion[axis], m.speedValue == speed, (m.rate > 0) == positive, m.rate != 0 { return }
+        // GAP(jog-keepalive): the jog is sent once per speed change and assumed to keep running.
         let actual = Double(speed) * cal.unitsPerSecondPerSpeed * (positive ? 1 : -1)
         motion[axis] = Motion(position: here, rate: actual, since: now(), measured: false, speedValue: speed)
         try await device.jog(addr: axis.addr, direction: direction, speed: speed)

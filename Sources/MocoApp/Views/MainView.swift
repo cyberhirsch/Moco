@@ -35,7 +35,14 @@ struct ToolbarRow: View {
                 .textFieldStyle(.plain)
                 .font(.headline)
                 .frame(maxWidth: 220)
-            Text(model.rigName).foregroundStyle(.secondary)
+            Picker("Rig", selection: Binding(get: { model.rigKind }, set: { model.use($0) })) {
+                ForEach(AppModel.RigKind.allCases) { kind in
+                    Text(kind.rawValue).tag(kind)
+                }
+            }
+            .labelsHidden()
+            .frame(width: 210)
+            .disabled(model.isBusy)
             Spacer()
             Text(stateText).foregroundStyle(.secondary).monospacedDigit()
             Button { model.backToStart() } label: { Label("Back to start", systemImage: "backward.end") }

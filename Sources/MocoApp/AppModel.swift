@@ -30,11 +30,19 @@ final class AppModel: ObservableObject {
     @Published var snap = true
     @Published var logLines: [String] = []
 
-    /// The demo rig: simulated slider, PONS and camera. Real links replace these behind the same types.
-    let rig: Rig
-    let camera: Camera
-    let player: Player
-    let rigName = "Demo rig"
+    enum RigKind: String, CaseIterable, Identifiable {
+        case demo = "Demo rig"
+        case bluetooth = "Zeapon over Bluetooth"
+        var id: String { rawValue }
+    }
+
+    /// Which rig this window drives. The demo rig is simulated; the Bluetooth rig is the real
+    /// slider and PONS behind the same types, with jog speed capped until it has been tested.
+    @Published private(set) var rigKind: RigKind = .demo
+    private(set) var rig: Rig
+    private(set) var camera: Camera
+    private(set) var player: Player
+    var rigName: String { rigKind.rawValue }
 
     /// Control deflections -1...1 the user is holding right now.
     var jogDemand: [Axis: Double] = [:]
@@ -45,15 +53,49 @@ final class AppModel: ObservableObject {
     private var editing = false
 
     init() {
-        let slider = ZeaponDevice(kind: .slider, link: SimLink(kind: .slider))
-        let pons = ZeaponDevice(kind: .pons, link: SimLink(kind: .pons))
-        rig = Rig(slider: slider, pons: pons)
+        rig = Rig(slider: nil, pons: nil)
         camera = SimCamera()
         player = Player(rig: rig, camera: camera)
+        build(.demo)
+    }
+
+    private func build(_ kind: RigKind) {
+        let slider: ZeaponDevice
+        let pons: ZeaponDevice
+        switch kind {
+        case .demo:
+            slider = ZeaponDevice(kind: .slider, link: SimLink(kind: .slider))
+            pons = ZeaponDevice(kind: .pons, link: SimLink(kind: .pons))
+        case .bluetooth:
+            slider = ZeaponDevice(kind: .slider, link: BLELink(kind: .slider))
+            pons = ZeaponDevice(kind: .pons, link: BLELink(kind: .pons))
+            slider.maxJogPercent = 30
+            pons.maxJogPercent = 30
+        }
+        rigKind = kind
+        rig = Rig(slider: slider, pons: pons)
+        camera = SimCamera()                    // GAP(cam-transport): no real camera backend yet
+        player = Player(rig: rig, camera: camera)
+        player.strategy = strategy
         for device in [slider, pons] {
             device.log = { [weak self] entry in self?.append(entry) }
         }
         player.onChange = { [weak self] in self?.playerChanged() }
+    }
+
+    /// Switches between the demo rig and the real one. Everything is stopped first.
+    func use(_ kind: RigKind) {
+        guard kind != rigKind else { return }
+        Task {
+            jogDemand = [:]
+            jogApplied = [:]
+            await player.stop()
+            await rig.disconnect()
+            await camera.disconnect()
+            battery = [:]
+            build(kind)
+            await connect()
+        }
     }
 
     // MARK: lifecycle
@@ -72,13 +114,13 @@ final class AppModel: ObservableObject {
 
     func connect() async {
         do {
-            try await rig.connect()
             try await camera.connect()
-            for device in rig.devices {
+            try await rig.connect()
+            for device in rig.devices where device.isOpen {
                 battery[device.kind] = try await device.info().battery
             }
         } catch {
-            message = "Couldn't connect: \(error)"
+            message = "Couldn't connect. \(error)"
         }
         refresh()
     }
