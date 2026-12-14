@@ -22,8 +22,14 @@ public final class SonyPTPCamera: Camera {
     public private(set) var name = "Sony camera"
     public private(set) var isConnected = false
     public private(set) var framesTaken = 0
-    /// Over this path focus can only be stepped nearer or farther. GAP(cam-focus).
-    public let focusIsAbsolute = false
+    /// The camera takes focus as steps nearer or farther and reports a position 0...100. Once a step
+    /// has been seen to move that position, Moco steps towards a wanted position by itself. GAP(cam-focus).
+    public var focusIsAbsolute: Bool { focusDirection != nil && focusPosition != nil }
+    /// +1 when a step "farther" raises the camera's focus position, -1 when it lowers it; nil until seen.
+    public private(set) var focusDirection: Int?
+    /// How long after a step the camera's focus position is read again.
+    public var focusSettle: Duration = .milliseconds(120)
+    public var focusProbeDelay: Duration = .milliseconds(450)
     public var isRecording: Bool { properties[Sony.recordingState]?.current == 1 }
 
     /// One line per step of the conversation with the camera, for the app's log.
@@ -54,6 +60,8 @@ public final class SonyPTPCamera: Camera {
     private var liveViewPrepared = false
     private var lastFocusState = ""
     private var focusProbe: Task<Void, Never>?
+    private var focusTarget: Double?
+    private var focusServo: Task<Void, Never>?
     private var liveViewComplaint: UInt16 = 0
     #if os(macOS)
     private var tunnel: SSHTunnel?
@@ -134,6 +142,10 @@ public final class SonyPTPCamera: Camera {
         liveViewPrepared = false
         focusProbe?.cancel()
         focusProbe = nil
+        focusServo?.cancel()
+        focusServo = nil
+        focusTarget = nil
+        focusDirection = nil
         lastFocusState = ""
         #if os(macOS)
         tunnel?.close()
@@ -269,12 +281,29 @@ public final class SonyPTPCamera: Camera {
         }
     }
 
-    public static let focusReason = "Over Wi-Fi this camera's focus can only be stepped nearer or farther, "
-        + "so it cannot follow keyframes. Use the step buttons in the Sony camera section."
+    public static let focusReason = "This camera reports no focus position over Wi-Fi, so focus can only be stepped "
+        + "nearer or farther with the arrows in the Sony camera section."
+    public static let focusModeReason = "The camera only takes focus steps in manual focus. Set Focus Mode to MF on the camera or the lens."
+    public static let focusUntriedReason = "Press a focus arrow in the Sony camera section once, so Moco can see which way this lens moves."
+
+    /// Why focus cannot be set to a position right now, nil when it can.
+    private var focusProblem: String? {
+        if !isConnected { return "The camera is not connected." }
+        if focusPosition == nil { return Self.focusReason }
+        if let mode = properties[Sony.focusMode]?.current, mode != Sony.focusModeManual { return Self.focusModeReason }
+        if focusDirection == nil { return Self.focusUntriedReason }
+        return nil
+    }
+
+    /// The camera's own focus position, 0...100, nil when it reports none.
+    private var focusPosition: Double? {
+        guard let property = properties[Sony.focusPosition], property.enabled != 0, property.current <= 100 else { return nil }
+        return Double(property.current)
+    }
 
     public func capability(_ setting: CameraSetting) -> SettingCapability {
         guard let code = Self.code(setting) else {
-            return SettingCapability(range: 0...1, unavailableReason: Self.focusReason)
+            return SettingCapability(range: 0...1, unavailableReason: focusProblem)
         }
         let title = setting.title.lowercased()
         guard let property = properties[code] else {
@@ -304,13 +333,23 @@ public final class SonyPTPCamera: Camera {
 
     /// 0 means the camera has no number for it (auto ISO, bulb, no lens).
     public func value(_ setting: CameraSetting) -> Double {
-        guard let code = Self.code(setting) else { return 0.5 }
+        guard let code = Self.code(setting) else {
+            // Focus as 0 (near) ... 1 (far), from the camera's position and the direction seen so far.
+            guard let position = focusPosition else { return 0.5 }
+            return (focusDirection ?? 1) > 0 ? position / 100 : 1 - position / 100
+        }
         return properties[code].flatMap { Self.decode(setting, $0.current) } ?? 0
     }
 
     public func set(_ setting: CameraSetting, to value: Double) async throws {
         guard isConnected else { throw LinkError("camera is not connected") }
-        guard let code = Self.code(setting) else { throw LinkError(Self.focusReason) }
+        guard let code = Self.code(setting) else {
+            if let focusProblem { throw LinkError(focusProblem) }
+            // Focus is reached in steps, which takes a moment: note where to go and let it run alongside.
+            focusTarget = min(max(value, 0), 1)
+            startFocusServo()
+            return
+        }
         if setting == .whiteBalance {
             try await setKelvin(value)
             return
@@ -426,37 +465,86 @@ public final class SonyPTPCamera: Camera {
     }
 
     /// Moves focus by a step: negative nearer, positive farther, size 1 (small) to 7 (large).
-    /// Needs the lens in manual focus. Unconfirmed on the A7C II. GAP(cam-focus).
+    /// Needs manual focus. A step by hand ends any move towards a position. GAP(cam-focus).
     public func focusStep(_ notches: Int) async throws {
         guard isConnected else { throw LinkError("camera is not connected") }
         let step = min(max(notches, -7), 7)
         guard step != 0 else { return }
+        focusTarget = nil
         let mode = properties[Sony.focusMode]?.current
-        let enabled = properties[Sony.focusAdjustEnabled]?.current
-        let listed = deviceInfo?.controls.contains(Sony.focusAdjust)
+        let flag = properties[Sony.focusAdjustEnabled]
         let state = "focus mode \(mode.map { String(format: "0x%X", $0) } ?? "not reported"), "
-            + "steps enabled \(enabled.map { String($0) } ?? "not reported"), "
-            + "control \(listed == true ? "listed" : "not listed") by the camera"
+            + "position \(focusPosition.map { String(Int($0)) } ?? "not reported"), "
+            + "steps-enabled flag \(flag.map { "\($0.current) (valid \($0.enabled))" } ?? "not reported"), "
+            + "control \(deviceInfo?.controls.contains(Sony.focusAdjust) == true ? "listed" : "not listed") by the camera"
         if state != lastFocusState {
             lastFocusState = state
             say("focus step: " + state)
         }
-        // The camera takes focus steps only in manual focus; it says so itself where it reports the flag.
-        if enabled == 0 || (enabled == nil && mode != nil && mode != Sony.focusModeManual) {
-            throw LinkError("the camera only takes focus steps in manual focus. Set Focus Mode to MF on the camera or the lens.")
+        // Only the focus mode decides. The A7C II reports the steps-enabled flag (D235) as 0 and
+        // not valid even in manual focus, so that flag must not hold a step back.
+        if let mode, mode != Sony.focusModeManual { throw LinkError(Self.focusModeReason) }
+        let before = focusPosition
+        try await sendFocus(step)
+        guard let before, focusProbe == nil else { return }
+        // Did the camera's focus position follow, and which way?
+        focusProbe = Task { [weak self] in
+            guard let self else { return }
+            try? await Task.sleep(for: self.focusProbeDelay)
+            self.focusProbe = nil
+            guard self.isConnected, (try? await self.refresh()) != nil, let after = self.focusPosition else { return }
+            if after == before {
+                self.say("focus step: position stayed at \(Int(before)) after a step of \(step)")
+            } else {
+                self.focusDirection = (after > before) == (step > 0) ? 1 : -1
+                self.say("focus step: position went from \(Int(before)) to \(Int(after)) after a step of \(step); "
+                         + "farther \(self.focusDirection == 1 ? "raises" : "lowers") the position")
+            }
         }
-        let position = properties[Sony.focusPosition]?.current
+    }
+
+    private func sendFocus(_ step: Int) async throws {
         let answer = try await op(Sony.control, [UInt32(Sony.focusAdjust)], send: Sony.encodeSigned16(step))
         guard answer.isOK else { throw refusal("the focus step", answer) }
-        if let position, focusProbe == nil {
-            // Once per connection: does the camera's own focus position follow a step?
-            focusProbe = Task { [weak self] in
-                try? await Task.sleep(for: .milliseconds(700))
-                guard let self, self.isConnected else { return }
-                try? await self.refresh()
-                let now = self.properties[Sony.focusPosition]?.current
-                self.say("focus step: camera's focus position was \(position), is \(now.map { String($0) } ?? "not reported") after a step of \(step)")
+    }
+
+    private func startFocusServo() {
+        guard focusServo == nil else { return }
+        focusServo = Task { [weak self] in
+            await self?.chaseFocus()
+            guard let self else { return }
+            self.focusServo = nil
+            if self.focusTarget != nil, self.isConnected { self.startFocusServo() }
+        }
+    }
+
+    /// Steps towards the wanted focus position until the camera's own readout is within one unit of it.
+    /// Large steps far away, small ones close by. Gives up when the readout stops following.
+    private func chaseFocus() async {
+        var previous: Double?
+        var stalled = 0
+        while !Task.isCancelled, isConnected, let target = focusTarget, let direction = focusDirection {
+            guard (try? await refresh()) != nil, let position = focusPosition else { break }
+            let goal = (direction > 0 ? target : 1 - target) * 100
+            let error = goal - position
+            if abs(error) < 1 {
+                if focusTarget == target { focusTarget = nil }
+                continue
             }
+            if let previous, abs(error) >= abs(previous) { stalled += 1 } else { stalled = 0 }
+            previous = error
+            if stalled >= 12 {
+                say("focus: stopped at \(Int(position)), wanted \(Int(goal.rounded())); the position no longer follows the steps")
+                focusTarget = nil
+                break
+            }
+            let distance = abs(error)
+            let size = distance > 25 ? 7 : distance > 10 ? 5 : distance > 4 ? 3 : distance > 2 ? 2 : 1
+            guard (try? await sendFocus(size * (error > 0 ? 1 : -1) * direction)) != nil else {
+                focusTarget = nil
+                break
+            }
+            try? await Task.sleep(for: focusSettle)
         }
     }
 

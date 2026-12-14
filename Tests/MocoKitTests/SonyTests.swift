@@ -350,7 +350,7 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertEqual(camera.capability(.iso).values, [100, 200, 400, 800, 1600, 3200])       // auto has no number
         XCTAssertEqual(camera.capability(.whiteBalance).range, 2500...9900)
         XCTAssertNil(camera.capability(.shutter).unavailableReason)
-        XCTAssertTrue(log().contains { $0.contains("read 8 of 8 entries (two lists)") })
+        XCTAssertTrue(log().contains { $0.contains("read 9 of 9 entries (two lists)") })
         XCTAssertFalse(log().contains { $0.contains("did not read cleanly") })
     }
 
@@ -359,7 +359,7 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertEqual(camera.deviceInfo?.version, 200)
         XCTAssertEqual(fake.operations.filter { $0.code == 0x9202 }.count, 3)
         XCTAssertEqual(camera.capability(.aperture).values, [1.8, 2, 2.8, 4, 5.6, 8])
-        XCTAssertTrue(log().contains { $0.contains("read 8 of 8 entries (one list)") })
+        XCTAssertTrue(log().contains { $0.contains("read 9 of 9 entries (one list)") })
     }
 
     func testSettingExposureSendsTheCamerasOwnValues() async throws {
@@ -425,22 +425,79 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertFalse(camera.isRecording)
     }
 
-    func testFocusIsStepsOnly() async throws {
-        let (camera, fake, _) = try await connected()
+    /// Waits until `condition` holds, for at most two seconds.
+    private func eventually(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    private func focusBench(_ state: FakeSonyCamera.State = .init()) async throws -> (SonyPTPCamera, FakeSonyCamera, () -> [String]) {
+        let bench = try await connected(state)
+        bench.0.focusProbeDelay = .milliseconds(20)
+        bench.0.focusSettle = .milliseconds(5)
+        return bench
+    }
+
+    func testFocusStepIsSentInManualFocusEvenWithTheFlagInvalid() async throws {
+        let (camera, fake, log) = try await focusBench()
         XCTAssertFalse(camera.focusIsAbsolute)
-        XCTAssertNotNil(camera.capability(.focus).unavailableReason)
+        XCTAssertEqual(camera.capability(.focus).unavailableReason, SonyPTPCamera.focusUntriedReason)
         do {
             try await camera.set(.focus, to: 0.3)
-            XCTFail("focus must not be settable")
+            XCTFail("no position before a step has been seen to move the lens")
         } catch {}
         try await camera.focusStep(-2)
         XCTAssertEqual(fake.operations.last, .init(code: 0x9207, params: [0xD2D1], data: Data(Bytes(hex: "fe ff"))))
+        XCTAssertEqual(fake.state.focusPosition, 55)
+        XCTAssertTrue(log().contains { $0.contains("focus mode 0x1, position 57, steps-enabled flag 0 (valid 0), control listed") })
+        try await eventually { camera.focusDirection != nil }
+        XCTAssertEqual(camera.focusDirection, 1)
+        XCTAssertTrue(log().contains { $0.contains("position went from 57 to 55 after a step of -2; farther raises") })
         try await camera.focusStep(9)                                 // held to the largest step
         XCTAssertEqual(fake.operations.last?.data, Data(Bytes(hex: "07 00")))
     }
 
+    func testFocusPositionIsReachedInSteps() async throws {
+        let (camera, fake, _) = try await focusBench()
+        try await camera.focusStep(1)
+        try await eventually { camera.focusIsAbsolute }
+        XCTAssertNil(camera.capability(.focus).unavailableReason)
+        XCTAssertEqual(camera.value(.focus), 0.58, accuracy: 1e-9)
+        try await camera.set(.focus, to: 0.2)                         // returns at once, the lens follows
+        try await eventually { fake.state.focusPosition == 20 }
+        XCTAssertEqual(fake.state.focusPosition, 20)
+        try await camera.set(.focus, to: 0.93)
+        try await eventually { fake.state.focusPosition == 93 }
+        XCTAssertEqual(fake.state.focusPosition, 93)
+        try await eventually { abs(camera.value(.focus) - 0.93) < 0.001 }
+        XCTAssertEqual(camera.value(.focus), 0.93, accuracy: 0.001)
+        // Once there, nothing more is sent.
+        let sent = fake.operations.count
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(fake.operations.count, sent)
+    }
+
+    func testFocusOnALensWhosePositionRunsTheOtherWay() async throws {
+        let (camera, fake, _) = try await focusBench(.init(farRaisesPosition: false))
+        try await camera.focusStep(3)                                 // farther: the position drops to 54
+        try await eventually { camera.focusDirection != nil }
+        XCTAssertEqual(camera.focusDirection, -1)
+        XCTAssertEqual(camera.value(.focus), 0.46, accuracy: 1e-9)    // still 0 = near, 1 = far
+        try await camera.set(.focus, to: 0.8)
+        try await eventually { fake.state.focusPosition == 20 }
+        XCTAssertEqual(fake.state.focusPosition, 20)
+    }
+
+    func testFocusThatDoesNotFollowStaysStepsOnly() async throws {
+        let (camera, _, log) = try await focusBench(.init(focusMoves: false))
+        try await camera.focusStep(7)
+        try await eventually { log().contains { $0.contains("position stayed at 57") } }
+        XCTAssertTrue(log().contains { $0.contains("position stayed at 57 after a step of 7") })
+        XCTAssertFalse(camera.focusIsAbsolute)
+        XCTAssertNotNil(camera.capability(.focus).unavailableReason)
+    }
+
     func testFocusStepsAreRefusedOutsideManualFocus() async throws {
-        let (camera, fake, log) = try await connected(.init(focusMode: 0x0002))
+        let (camera, fake, _) = try await focusBench(.init(focusMode: 0x0002))
         let before = fake.operations.count
         do {
             try await camera.focusStep(3)
@@ -449,7 +506,7 @@ final class SonyCameraTests: XCTestCase {
             XCTAssertTrue(String(describing: error).contains("manual focus"), "\(error)")
         }
         XCTAssertEqual(fake.operations.count, before)                 // nothing was sent
-        XCTAssertTrue(log().contains { $0.contains("focus step: focus mode 0x2, steps enabled 0, control listed") })
+        XCTAssertEqual(camera.capability(.focus).unavailableReason, SonyPTPCamera.focusModeReason)
     }
 
     func testLiveViewReturnsTheJPEG() async throws {
