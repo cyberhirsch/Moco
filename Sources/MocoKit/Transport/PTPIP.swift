@@ -2,15 +2,34 @@ import Foundation
 import Network
 
 /// Result of one PTP operation: response code, its parameters and whatever data the camera sent.
-public struct PTPResult: Sendable {
+public struct PTPResult: Sendable, Equatable {
     public var code: UInt16
     public var params: [UInt32]
     public var data: Data
 
-    public var isOK: Bool { code == 0x2001 }
+    public init(code: UInt16, params: [UInt32] = [], data: Data = Data()) {
+        self.code = code
+        self.params = params
+        self.data = data
+    }
+
+    public var isOK: Bool { code == PTPResult.ok }
+
+    public static let ok: UInt16 = 0x2001
+    public static let sessionAlreadyOpen: UInt16 = 0x201E
+    public static let accessDenied: UInt16 = 0x200F
+    public static let deviceBusy: UInt16 = 0x2019
+}
+
+/// Something the camera reported on its own, on the event connection.
+public struct PTPEvent: Sendable, Equatable {
+    public var code: UInt16
+    public var transaction: UInt32
+    public var params: [UInt32]
 }
 
 /// Builds and reads PTP/IP packets (ISO 15740 over TCP). Everything is little-endian.
+/// Each packet is a 32-bit length (header included), a 32-bit type and a payload.
 public enum PTPIPPacket {
     public static let initCommandRequest: UInt32 = 1
     public static let initCommandAck: UInt32 = 2
@@ -19,11 +38,15 @@ public enum PTPIPPacket {
     public static let initFail: UInt32 = 5
     public static let operationRequest: UInt32 = 6
     public static let operationResponse: UInt32 = 7
+    public static let event: UInt32 = 8
     public static let startData: UInt32 = 9
     public static let data: UInt32 = 10
+    public static let cancel: UInt32 = 11
     public static let endData: UInt32 = 12
+    public static let probeRequest: UInt32 = 13
+    public static let probeResponse: UInt32 = 14
 
-    public static func wrap(_ type: UInt32, _ payload: Data) -> Data {
+    public static func wrap(_ type: UInt32, _ payload: Data = Data()) -> Data {
         var out = Data()
         out.appendLE(UInt32(payload.count + 8))
         out.appendLE(type)
@@ -31,6 +54,7 @@ public enum PTPIPPacket {
         return out
     }
 
+    /// `guid` identifies this computer to the camera; it is cut or zero-padded to 16 bytes.
     public static func initCommand(guid: Data, name: String) -> Data {
         var payload = Data(guid.prefix(16))
         payload.append(Data(count: 16 - payload.count))
@@ -68,6 +92,46 @@ public enum PTPIPPacket {
         end.appendLE(transaction)
         return wrap(startData, start) + wrap(data, chunk) + wrap(endData, end)
     }
+
+    // MARK: reading (payload = the packet without its 8-byte header)
+
+    /// Init-command acknowledgement: connection number, 16-byte camera id, camera name, version.
+    public static func parseInitAck(_ payload: Data) -> (connection: UInt32, name: String)? {
+        guard let connection = payload.le32(0) else { return nil }
+        return (connection, payload.count > 20 ? payload.utf16String(from: 20) : "")
+    }
+
+    /// Operation response: code, transaction, then up to five parameters.
+    public static func parseResponse(_ payload: Data) -> (code: UInt16, transaction: UInt32, params: [UInt32])? {
+        guard let code = payload.le16(0), let transaction = payload.le32(2) else { return nil }
+        return (code, transaction, words(payload, from: 6))
+    }
+
+    public static func parseEvent(_ payload: Data) -> PTPEvent? {
+        guard let code = payload.le16(0), let transaction = payload.le32(2) else { return nil }
+        return PTPEvent(code: code, transaction: transaction, params: words(payload, from: 6))
+    }
+
+    private static func words(_ payload: Data, from start: Int) -> [UInt32] {
+        var out: [UInt32] = []
+        var offset = start
+        while let value = payload.le32(offset) {
+            out.append(value)
+            offset += 4
+        }
+        return out
+    }
+
+    /// Why the camera turned the connection down.
+    public static func failReason(_ code: UInt32) -> String {
+        switch code {
+        case 1: return "the camera rejected this computer (reason 1). With Access Authen. off the computer has to be paired "
+            + "with the camera first; with it on, connect with the user name and password instead."
+        case 2: return "the camera is busy (reason 2). Another app or computer may already be connected to it."
+        case 4: return "the camera did not accept this computer's id (reason 4)"
+        default: return "the camera refused the connection (reason \(code))"
+        }
+    }
 }
 
 /// One PTP/IP session with a camera: a command connection and an event connection.
@@ -77,6 +141,8 @@ public actor PTPIPClient {
     private let port: UInt16
     private var command: NWConnection?
     private var events: NWConnection?
+    private var eventLoop: Task<Void, Never>?
+    private var eventHandler: (@Sendable (PTPEvent) -> Void)?
     private var transaction: UInt32 = 0
     private var busy = false
     private var queue: [CheckedContinuation<Void, Never>] = []
@@ -89,32 +155,35 @@ public actor PTPIPClient {
         self.port = port
     }
 
+    /// Called for every event the camera sends. Set before `connect`.
+    public func onEvent(_ handler: (@Sendable (PTPEvent) -> Void)?) {
+        eventHandler = handler
+    }
+
     /// Opens both connections and does the PTP/IP handshake.
-    public func connect(name: String = "Moco", timeout: Duration = .seconds(8)) async throws {
+    public func connect(guid: Data, name: String = "Moco", timeout: Duration = .seconds(8)) async throws {
         let command = try await open(timeout: timeout)
         self.command = command
         do {
-            let guid = Data((0..<16).map { _ in UInt8.random(in: 0...255) })
             try await write(command, PTPIPPacket.initCommand(guid: guid, name: name))
             let (type, payload) = try await packet(command, timeout: timeout)
             if type == PTPIPPacket.initFail {
-                throw LinkError("the camera refused the connection (reason \(payload.le32(0) ?? 0)). "
-                                + "Check that remote shooting over the network is switched on in the camera.")
+                throw LinkError(PTPIPPacket.failReason(payload.le32(0) ?? 0))
             }
-            guard type == PTPIPPacket.initCommandAck, let connection = payload.le32(0) else {
+            guard type == PTPIPPacket.initCommandAck, let ack = PTPIPPacket.parseInitAck(payload) else {
                 throw LinkError("unexpected answer from the camera (packet type \(type))")
             }
-            cameraName = payload.count > 20 ? payload.utf16String(from: 20) : ""
+            cameraName = ack.name
 
             let events = try await open(timeout: timeout)
             self.events = events
-            try await write(events, PTPIPPacket.initEvent(connection: connection))
+            try await write(events, PTPIPPacket.initEvent(connection: ack.connection))
             let (eventType, _) = try await packet(events, timeout: timeout)
             guard eventType == PTPIPPacket.initEventAck else {
                 throw LinkError("the camera did not accept the event connection (packet type \(eventType))")
             }
             isOpen = true
-            drain(events)
+            eventLoop = Task { await self.readEvents(events) }
         } catch {
             close()
             throw error
@@ -123,6 +192,8 @@ public actor PTPIPClient {
 
     public func close() {
         isOpen = false
+        eventLoop?.cancel()
+        eventLoop = nil
         command?.cancel()
         events?.cancel()
         command = nil
@@ -147,14 +218,10 @@ public actor PTPIPClient {
                 case PTPIPPacket.data, PTPIPPacket.endData:
                     data.append(payload.dropFirst(4))
                 case PTPIPPacket.operationResponse:
-                    guard let code = payload.le16(0) else { throw LinkError("short response from the camera") }
-                    var params: [UInt32] = []
-                    var offset = 6
-                    while let value = payload.le32(offset) {
-                        params.append(value)
-                        offset += 4
+                    guard let response = PTPIPPacket.parseResponse(payload) else {
+                        throw LinkError("short response from the camera")
                     }
-                    return PTPResult(code: code, params: params, data: data)
+                    return PTPResult(code: response.code, params: response.params, data: data)
                 default:
                     continue                                // start-data, probes, cancels
                 }
@@ -189,19 +256,20 @@ public actor PTPIPClient {
             connection.cancel()
         }
         defer { watchdog.cancel() }
-        let once = Once()
+        let once = Flag()
+        let target = "\(host):\(port)"
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             connection.stateUpdateHandler = { state in
                 switch state {
                 case .ready:
-                    if once.fire() { done.resume() }
+                    if once.raise() { done.resume() }
                 case .failed(let error), .waiting(let error):
-                    if once.fire() {
+                    if once.raise() {
                         connection.cancel()
-                        done.resume(throwing: LinkError("no connection to \(self.host):\(self.port) (\(error.localizedDescription))"))
+                        done.resume(throwing: LinkError("no connection to \(target) (\(error.localizedDescription))"))
                     }
                 case .cancelled:
-                    if once.fire() { done.resume(throwing: LinkError("no answer from \(self.host):\(self.port)")) }
+                    if once.raise() { done.resume(throwing: LinkError("no answer from \(target)")) }
                 default:
                     break
                 }
@@ -215,7 +283,11 @@ public actor PTPIPClient {
     private func write(_ connection: NWConnection, _ data: Data) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             connection.send(content: data, completion: .contentProcessed { error in
-                if let error { done.resume(throwing: error) } else { done.resume() }
+                if let error {
+                    done.resume(throwing: LinkError("could not send to the camera (\(error.localizedDescription))"))
+                } else {
+                    done.resume()
+                }
             })
         }
     }
@@ -239,38 +311,63 @@ public actor PTPIPClient {
         return out
     }
 
-    /// Reads one packet: its type and the payload after the 8-byte header.
-    private func packet(_ connection: NWConnection, timeout: Duration) async throws -> (UInt32, Data) {
-        let watchdog = Task {
-            try await Task.sleep(for: timeout)
-            connection.cancel()
+    /// Reads one packet: its type and the payload after the 8-byte header. Without a timeout it waits for ever.
+    private func packet(_ connection: NWConnection, timeout: Duration?) async throws -> (UInt32, Data) {
+        let timedOut = Flag()
+        let watchdog = timeout.map { limit in
+            Task {
+                try await Task.sleep(for: limit)
+                _ = timedOut.raise()
+                connection.cancel()
+            }
         }
-        defer { watchdog.cancel() }
-        let header = try await read(connection, 8)
-        guard let length = header.le32(0), let type = header.le32(4), length >= 8, length < 64_000_000 else {
-            throw LinkError("unreadable packet from the camera")
+        defer { watchdog?.cancel() }
+        do {
+            let header = try await read(connection, 8)
+            guard let length = header.le32(0), let type = header.le32(4), length >= 8, length < 64_000_000 else {
+                throw LinkError("unreadable packet from the camera")
+            }
+            return (type, length > 8 ? try await read(connection, Int(length) - 8) : Data())
+        } catch {
+            if timedOut.isRaised, let timeout { throw LinkError("no answer from the camera within \(timeout)") }
+            throw error
         }
-        return (type, length > 8 ? try await read(connection, Int(length) - 8) : Data())
     }
 
-    /// Events are not used yet; they are read so the camera's buffer does not fill.
-    private nonisolated func drain(_ connection: NWConnection) {
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [weak self] data, _, done, error in
-            guard let self, data != nil, !done, error == nil else { return }
-            self.drain(connection)
+    /// Reads the event connection until it closes: hands events on and answers the camera's keep-alive probes.
+    private func readEvents(_ connection: NWConnection) async {
+        while !Task.isCancelled {
+            guard let (type, payload) = try? await packet(connection, timeout: nil) else { return }
+            switch type {
+            case PTPIPPacket.event:
+                if let event = PTPIPPacket.parseEvent(payload) { eventHandler?(event) }
+            case PTPIPPacket.probeRequest:
+                try? await write(connection, PTPIPPacket.wrap(PTPIPPacket.probeResponse))
+            default:
+                break
+            }
         }
     }
 }
 
-private final class Once: @unchecked Sendable {
+/// A flag that can be raised once, from any thread.
+final class Flag: @unchecked Sendable {
     private let lock = NSLock()
-    private var fired = false
-    func fire() -> Bool {
+    private var raised = false
+
+    /// True for the caller that raised it, false if it was up already.
+    func raise() -> Bool {
         lock.lock()
         defer { lock.unlock() }
-        if fired { return false }
-        fired = true
+        if raised { return false }
+        raised = true
         return true
+    }
+
+    var isRaised: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return raised
     }
 }
 
@@ -302,4 +399,7 @@ extension Data {
         }
         return String(decoding: units, as: UTF16.self)
     }
+
+    /// Lower-case hex with a space between bytes, for logs.
+    var hex: String { map { String(format: "%02x", $0) }.joined(separator: " ") }
 }

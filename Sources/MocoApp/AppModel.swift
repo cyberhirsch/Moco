@@ -56,6 +56,8 @@ final class AppModel: ObservableObject {
 
     /// Everything sent to and received from the real devices, for diagnosing hardware behaviour.
     private let logFile = SessionLog()
+    /// Connections to a real Sony camera; while it has one, `camera` is that instead of the simulated one.
+    let sony = SonyController()
 
     /// Control deflections -1...1 the user is holding right now.
     var jogDemand: [Axis: Double] = [:]
@@ -71,6 +73,7 @@ final class AppModel: ObservableObject {
         player = Player(rig: rig, camera: camera)
         shot.name = ""
         build()
+        sony.model = self
     }
 
     /// Axes that sit on real hardware in the current device list.
@@ -98,7 +101,8 @@ final class AppModel: ObservableObject {
         let measured = CalibrationStore.load()
         for axis in realAxes { calibration[axis] = measured[axis] }
         rig = Rig(slider: slider, pons: pons, calibration: calibration)
-        camera = SimCamera()                    // GAP(cam-transport): no real camera backend yet
+        // GAP(cam-transport): simulated until a Sony camera is connected in the camera section.
+        if camera is SimCamera { camera = SimCamera() }
         player = Player(rig: rig, camera: camera)
         player.strategy = strategy
         for device in [slider, pons].compactMap({ $0 }) {
@@ -121,7 +125,7 @@ final class AppModel: ObservableObject {
             jogApplied = [:]
             await player.stop()
             await rig.disconnect()
-            await camera.disconnect()
+            if camera is SimCamera { await camera.disconnect() }
             battery = [:]
             deviceOpen = [:]
             devices = list
@@ -323,6 +327,23 @@ final class AppModel: ObservableObject {
         playerState = player.state
         if player.state.isBusy { playhead = player.time }
         if case .failed(let reason) = player.state { message = "Playback stopped: \(reason)" }
+    }
+
+    /// Swaps the camera the panels and the player use; nil goes back to the simulated one.
+    func useCamera(_ replacement: Camera?) {
+        let next = replacement ?? SimCamera()
+        camera = next
+        player.camera = next
+        whiteBalanceLocked = false
+        Task {
+            if replacement == nil { try? await next.connect() }
+            refresh()
+        }
+    }
+
+    func appendLog(_ line: String) {
+        logLines.append(line)
+        if logLines.count > 400 { logLines.removeFirst(200) }
     }
 
     private func append(_ entry: LogEntry) {

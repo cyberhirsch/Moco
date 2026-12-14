@@ -11,11 +11,7 @@ struct DevicesPanel: View {
                 deviceRow(device.title, open: model.deviceOpen[device.kind] ?? false, detail: battery(device.kind),
                           action: { toggle(device.kind) }, remove: { model.remove(device) })
             }
-            if model.camera is SimCamera {
-                deviceRow("No camera", open: false, detail: "", action: nil)
-            } else {
-                deviceRow(model.camera.name, open: model.cameraConnected, detail: model.isRecording ? "REC" : "", action: nil)
-            }
+            SonyCameraSection()
             if model.deviceOpen[.slider] == true, model.deviceOpen[.pons] == true, !model.linked {
                 Text("Slider and head are not linked.").font(.caption).foregroundStyle(.orange)
             }
