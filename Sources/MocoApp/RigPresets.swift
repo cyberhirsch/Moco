@@ -36,9 +36,21 @@ struct RigPreset: Codable, Identifiable, Hashable {
     var devices: [DeviceChoice]
     var id: String { name }
 
-    static let demo = RigPreset(name: "Demo rig", devices: [.simSlider, .simHead])
     static let zeapon = RigPreset(name: "Zeapon over Bluetooth", devices: [.axisSlider, .ponsHead])
-    static let builtIn = [demo, zeapon]
+    static let builtIn = [zeapon]
+}
+
+/// The device list as it was when the app was last used, so the next start brings it back.
+enum LastDevices {
+    private static let key = "rig.devices"
+
+    static func load() -> [DeviceChoice] {
+        (UserDefaults.standard.stringArray(forKey: key) ?? []).compactMap(DeviceChoice.init(rawValue:))
+    }
+
+    static func save(_ devices: [DeviceChoice]) {
+        UserDefaults.standard.set(devices.map(\.rawValue), forKey: key)
+    }
 }
 
 /// The user's own presets, kept between launches.

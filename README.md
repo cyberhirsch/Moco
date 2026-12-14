@@ -7,7 +7,7 @@ Open-source motion control for the **Zeapon AXIS** motorized camera slider (deve
 
 An independent alternative to the Zeapon Lab phone app, for people who want to run slide, pan and tilt from a computer, edit moves as curves, and control a Sony Alpha camera in the same timeline.
 
-![Moco on the demo rig: devices and jog controls on the left, camera picture in the middle, camera settings on the right, keyframe curves below](docs/screenshots/main-window.png)
+![Moco with a simulated slider and head: devices and jog controls on the left, camera picture in the middle, camera settings on the right, keyframe curves below](docs/screenshots/main-window.png)
 
 ## Status
 
@@ -33,7 +33,7 @@ If you own this hardware and want to help, running the [probe](probe/README.md) 
 
 ## The app
 
-A macOS app (Swift, SwiftUI, macOS 14 or later, Apple Silicon). It opens on a **demo rig**, a simulated slider and head, so the timeline can be tried without hardware.
+A macOS app (Swift, SwiftUI, macOS 14 or later, Apple Silicon). It opens with the devices you used last. Without hardware, add the simulated slider and head from the Add device menu to try the timeline.
 
 **Devices**
 - Add the Zeapon AXIS slider and the PONS head over Bluetooth, or simulated ones, from the Add device menu. Presets at the top of the window bring a saved set of devices back in one step.

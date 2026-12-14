@@ -55,7 +55,8 @@ final class AppModel: ObservableObject {
     @Published var logLines: [String] = []
 
     /// The devices in the list under Devices, at most one slider and one head.
-    @Published private(set) var devices: [DeviceChoice] = RigPreset.demo.devices
+    /// Starts as it was left: the preset or set of devices chosen last, empty the first time.
+    @Published private(set) var devices: [DeviceChoice] = LastDevices.load()
     /// Built-in presets first, then the user's own.
     @Published private(set) var presets: [RigPreset] = RigPreset.builtIn + PresetStore.load()
 
@@ -144,6 +145,7 @@ final class AppModel: ObservableObject {
             battery = [:]
             deviceOpen = [:]
             devices = list
+            LastDevices.save(list)
             build()
             await connect()
         }
