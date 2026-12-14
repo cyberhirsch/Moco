@@ -85,7 +85,7 @@ struct DevicesPanel: View {
             Spacer()
             Text(detail).monospacedDigit().foregroundStyle(.secondary)
             if let action {
-                Button(open ? "Disconnect" : "Connect", action: action).controlSize(.small)
+                Button(open ? "Disconnect" : "Connect", action: action).controlSize(.small).fixedSize()
             }
             if let remove {
                 Button(action: remove) { Image(systemName: "minus.circle") }

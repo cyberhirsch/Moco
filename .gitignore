@@ -14,3 +14,5 @@ xcuserdata/
 # local settings and logins: never published
 camera-login.json
 *.local.json
+# built app
+dist/

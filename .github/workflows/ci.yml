@@ -11,6 +11,14 @@ jobs:
       - run: swift --version
       - run: swift build
       - run: swift test
+      - name: Build Moco.app
+        run: scripts/build-app.sh
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: Moco-mac
+          path: dist/*.zip
+          if-no-files-found: error
 
   probe:
     runs-on: ubuntu-latest

@@ -10,16 +10,20 @@ First hardware session: 2026-12-14, AXIS slider firmware 1.4.4 with one PONS (fi
 | `names` | Advertised as `ZP-AXIS Slider` and ` PONS Pan` (leading space). Services and characteristics as assumed. Extra, unused: the PONS has a second write characteristic `ff04`; the slider exposes `fef5` (firmware update, never touched). | closed |
 | `reply-addr` | Replies to `00` commands carry address `00`. | closed |
 | `battery` | Slider `0x39`, PONS `0x42`. Not yet compared with the devices' displays, so plain number (57 %, 66 %) versus decimal digits (39 %, 42 %) is undecided. | open |
-| `step-order`, `units`, `limits`, `absolute-step` | **The devices do not report a position.** Every position field (stop reply, `1f 10` update, on slide, pan and tilt) is the constant `00 00 00 0f`, before and after jogs and after moving with the hardware controls. Byte order, steps per unit and limits cannot be read from it. `Rig` now treats this value as "no position" and refuses position moves. | answered: not available |
+| `step-order`, `units`, `limits` | **Positions are signed big-endian steps counted from stored point 1.** While no point is stored (or point 1 has step 0, as after the slider lost its reference) every position field is the constant `00 00 00 0f`; standing on point 1 reads the same value. Measured with the app's calibration by reference positions: slide about 130,000 steps per mm over 1000 mm of rail, pan about 144,000 and tilt about 182,000 steps per degree (one rig, from 90 degree turns judged by eye). `Rig.setZero` stores point 1; calibration is saved per user, not in the code. | closed for this rig |
 | `jog-keepalive` | Not needed. One jog frame kept the slide moving for the full 2 s until the stop. | closed |
-| `position-feedback` | None while moving, none after stopping (see above). Releasing a hardware control sends the same frames as an app stop: the stop reply plus one `1f 10` per axis. | closed |
-| `direction` | Not recorded yet for any axis. | open |
-| `speed-unit` | Slide moves at 15 % (speed value 156). At 5 % (48) for 0.5 s no movement was noticed; not measured. No mm/s or degrees/s figure yet. | open |
+| `position-feedback` | Reported when an axis stops (stop reply plus one `1f 10` per axis), never while it moves. The app estimates in between and watches the travel limits on that estimate. Driving the slide against its end stop makes the slider count steps that are not travel (about 21 mm in one overrun). | closed |
+| `direction` | Seen from behind the camera: slide direction 1 = right, steps rise; pan direction 1 = left, steps rise; tilt direction 1 = up, steps fall. | closed |
+| `speed-unit` | Steps per second per speed unit: slide about 4050, pan about 2000, tilt about 4080, consistent between 15 % and 30 %. Whether it stays linear up to 100 % is not measured. 5 % for 0.5 s on the slide produced no movement anyone noticed. | mostly closed |
 | jog frames | Slide `S: 01 02 DD 00 SH SL`, pan `S: 02 02 DD 00 SH SL`, tilt `H: 02 DD 00 SH SL` all move their axis as documented (combination B). | confirmed |
 | PONS speed level | `fe 07` gets no reply from the PONS. | new finding |
 | connect burst | Right after notifications are enabled the slider repeats its last notification about ten times with address `00`. Harmless, but a reply matcher must not take it for the answer to the first command. | new finding |
 
-Not exercised yet: link handshake (`link-handshake`), firmware points and runs (`start-skew`, `back-to-start`, `play-time`), speed stream (`jog-rate`), link loss.
+| `absolute-step` | Points with step values the device reported itself are stored and read back correctly. Storing a computed step and sending the axis there is not tried. | open |
+| `link-handshake` | The PONS echoes `80 06`. The slider does not answer `80 01` (firmware 1.4.4, below the 1.4.5 the vendor app requires for that step), so the app shows the two as not linked; jogging works regardless. | partly |
+| `back-to-start`, `play-time` | One firmware run between two stored points: both devices answered back-to-start at once (`35 01` slider, `35 03` PONS), reported a play time of 1.54 s, and sent `14 00` 1.61 s after start. Where the rig physically ended was not observed. | open |
+
+Not exercised yet: start skew between slider and head (`start-skew`), speed stream at different rates (`jog-rate`), link loss.
 
 ## Open assumptions
 
