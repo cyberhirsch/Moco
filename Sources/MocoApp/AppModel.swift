@@ -11,7 +11,22 @@ final class AppModel: ObservableObject {
     @Published var shot = Shot.demo
     @Published var playhead: Double = 0
     @Published var selection: TrackTarget = .axis(.slide)
-    @Published var selectedKey: Keyframe.ID?
+    /// Keyframes selected on the selected track.
+    @Published var selectedKeys: Set<Keyframe.ID> = []
+    /// The selected keyframe when exactly one is selected.
+    var selectedKey: Keyframe.ID? {
+        get { selectedKeys.count == 1 ? selectedKeys.first : nil }
+        set { selectedKeys = newValue.map { [$0] } ?? [] }
+    }
+    /// Tracks whose curves are not drawn.
+    @Published var hiddenTracks: Set<TrackTarget> = []
+    /// Scales the selected track's curve to its own keyframes instead of the axis's full travel.
+    @Published var fitValues = false
+    /// Draws the selected axis's speed under its curve.
+    @Published var showSpeed = false
+    /// The file the shot was opened from or last saved to.
+    @Published private(set) var fileURL: URL?
+    private var keyClipboard: [Keyframe] = []
     @Published var positions: [Axis: Double] = [:]
     @Published var measured: [Axis: Bool] = [:]
     /// The devices' own step count per axis as last reported (they report when an axis stops),
@@ -501,13 +516,247 @@ final class AppModel: ObservableObject {
         if on { setCamera(.whiteBalance, to: camera.value(.whiteBalance)) }
     }
 
+    // MARK: keyframe navigation and editing
+
+    /// Moves the playhead to the next or previous keyframe: on one track, or on any track with nil.
+    /// The rig follows, as it does after scrubbing.
+    func jumpKey(_ target: TrackTarget?, forward: Bool) {
+        let tracks = target.map { [shot.track($0)].compactMap { $0 } } ?? shot.tracks
+        let tolerance = keyTolerance
+        var best: (time: Double, track: Track, key: Keyframe)?
+        for track in tracks {
+            for key in track.keyframes {
+                let ahead = forward ? key.time > playhead + tolerance : key.time < playhead - tolerance
+                guard ahead else { continue }
+                if let current = best, forward ? key.time >= current.time : key.time <= current.time { continue }
+                best = (key.time, track, key)
+            }
+        }
+        guard let best else { return }
+        playhead = best.time
+        if target != nil || best.track.target == selection {
+            selection = best.track.target
+            selectedKeys = [best.key.id]
+        }
+        if !isBusy { seekRig() }
+    }
+
+    private var selectedTrackKeys: [Keyframe] {
+        (shot.track(selection)?.keyframes ?? []).filter { selectedKeys.contains($0.id) }
+    }
+
+    func selectAllKeys() {
+        selectedKeys = Set((shot.track(selection)?.keyframes ?? []).map(\.id))
+    }
+
+    func deleteSelectedKeys() {
+        let ids = selectedKeys, target = selection
+        guard !ids.isEmpty else { return }
+        edit { shot in shot.edit(target) { track in ids.forEach { track.removeKey($0) } } }
+        selectedKeys = []
+    }
+
+    func copyKeys() {
+        keyClipboard = selectedTrackKeys
+    }
+
+    var canPasteKeys: Bool { !keyClipboard.isEmpty }
+
+    /// Pastes the copied keyframes onto the selected track, the first one at the playhead.
+    func pasteKeys() {
+        guard let first = keyClipboard.map(\.time).min() else { return }
+        let target = selection, offset = playhead - first, limit = shot.duration, range = range(target)
+        var created: Set<Keyframe.ID> = []
+        let copies = keyClipboard
+        edit { shot in
+            shot.edit(target) { track in
+                for key in copies where key.time + offset <= limit + 0.0001 {
+                    let value = min(max(key.value, range.lowerBound), range.upperBound)
+                    let id = track.setKey(time: key.time + offset, value: value, interpolation: key.interpolation)
+                    track.update(id) { $0.outgoing = key.outgoing; $0.incoming = key.incoming }
+                    created.insert(id)
+                }
+            }
+        }
+        selectedKeys = created
+    }
+
+    /// Sets time and value of one keyframe from typed numbers.
+    func setKey(_ id: Keyframe.ID, time: Double? = nil, value: Double? = nil) {
+        let target = selection
+        guard let key = shot.track(target)?.keyframes.first(where: { $0.id == id }) else { return }
+        let range = range(target)
+        var newValue = min(max(value ?? key.value, range.lowerBound), range.upperBound)
+        if case .camera(let setting) = target { newValue = camera.capability(setting).nearest(newValue) }
+        let newTime = min(max(time ?? key.time, 0), shot.duration)
+        edit { shot in shot.edit(target) { $0.moveKey(id, time: newTime, value: newValue) } }
+    }
+
+    /// Moves the selected keyframes by whole frames in time and by small steps in value.
+    func nudgeSelectedKeys(frames: Int, valueSteps: Int) {
+        let target = selection
+        let chosen = selectedTrackKeys
+        guard !chosen.isEmpty else { return }
+        let frame = shot.mode == .timelapse && shot.frameCount > 1 ? shot.duration / Double(shot.frameCount - 1) : 1.0 / 25
+        let dt = Double(frames) * frame
+        let band = displayRange(target), range = range(target)
+        let dv = target.isStepped ? 0 : Double(valueSteps) * (band.upperBound - band.lowerBound) / 200
+        let order = chosen.sorted { dt > 0 ? $0.time > $1.time : $0.time < $1.time }
+        let duration = shot.duration
+        edit { shot in
+            shot.edit(target) { track in
+                for key in order {
+                    track.moveKey(key.id, time: min(max(key.time + dt, 0), duration),
+                                  value: min(max(key.value + dv, range.lowerBound), range.upperBound))
+                }
+            }
+        }
+    }
+
+    func setInterpolation(_ interpolation: Interpolation) {
+        let target = selection, ids = selectedKeys
+        guard let before = shot.track(target) else { return }
+        edit { shot in
+            shot.edit(target) { track in
+                for (index, key) in before.keyframes.enumerated() where ids.contains(key.id) {
+                    let next = index + 1 < before.keyframes.count ? before.keyframes[index + 1] : nil
+                    track.update(key.id) { changed in
+                        changed.interpolation = interpolation
+                        if interpolation == .bezier, changed.outgoing.dt == 0, let next {
+                            changed.outgoing = .init(dt: (next.time - changed.time) / 3, dv: 0)
+                        }
+                    }
+                    if interpolation == .bezier, let next, next.incoming.dt == 0 {
+                        track.update(next.id) { $0.incoming = .init(dt: -(next.time - key.time) / 3, dv: 0) }
+                    }
+                }
+            }
+        }
+    }
+
+    enum HandleShape { case flat, smooth }
+
+    /// Reshapes the bezier handles of the selected keyframes: flat (no overshoot, eases to a stop)
+    /// or smooth (the curve passes through at the slope between its neighbours).
+    func shapeHandles(_ shape: HandleShape) {
+        let target = selection, ids = selectedKeys
+        guard let before = shot.track(target), !target.isStepped else { return }
+        let keys = before.keyframes
+        edit { shot in
+            shot.edit(target) { track in
+                for (index, key) in keys.enumerated() where ids.contains(key.id) {
+                    let previous = index > 0 ? keys[index - 1] : nil
+                    let next = index + 1 < keys.count ? keys[index + 1] : nil
+                    var slope = 0.0
+                    if shape == .smooth, let previous, let next, next.time > previous.time {
+                        slope = (next.value - previous.value) / (next.time - previous.time)
+                    }
+                    track.update(key.id) { changed in
+                        if let next {
+                            let dt = (next.time - key.time) / 3
+                            changed.interpolation = .bezier
+                            changed.outgoing = .init(dt: dt, dv: slope * dt)
+                        }
+                        if let previous {
+                            let dt = (key.time - previous.time) / 3
+                            changed.incoming = .init(dt: -dt, dv: -slope * dt)
+                        }
+                    }
+                    // The handle into this keyframe only shapes the curve if the segment before it is a bezier.
+                    if let previous, previous.interpolation != .bezier, previous.interpolation != .hold {
+                        track.update(previous.id) { changed in
+                            changed.interpolation = .bezier
+                            if changed.outgoing.dt == 0 { changed.outgoing = .init(dt: (key.time - previous.time) / 3, dv: 0) }
+                        }
+                    }
+                    if let next, next.incoming.dt == 0 {
+                        track.update(next.id) { $0.incoming = .init(dt: -(next.time - key.time) / 3, dv: 0) }
+                    }
+                }
+            }
+        }
+    }
+
+    enum Easing: String, CaseIterable, Identifiable {
+        case easeIn = "Ease in", easeOut = "Ease out", easeInOut = "Ease in and out"
+        var id: String { rawValue }
+    }
+
+    /// Shapes the segment after each selected keyframe as a standard easing curve.
+    func applyEasing(_ easing: Easing) {
+        let target = selection, ids = selectedKeys
+        guard let before = shot.track(target), !target.isStepped else { return }
+        let keys = before.keyframes
+        edit { shot in
+            shot.edit(target) { track in
+                for (index, key) in keys.enumerated() where ids.contains(key.id) && index + 1 < keys.count {
+                    let next = keys[index + 1]
+                    let span = next.time - key.time
+                    let slowStart = easing != .easeOut, slowEnd = easing != .easeIn
+                    track.update(key.id) { changed in
+                        changed.interpolation = .bezier
+                        changed.outgoing = .init(dt: span * (slowStart ? 0.42 : 0.001), dv: slowStart ? 0 : (next.value - key.value) * 0.001)
+                    }
+                    track.update(next.id) { changed in
+                        changed.incoming = .init(dt: -span * (slowEnd ? 0.42 : 0.001), dv: slowEnd ? 0 : -(next.value - key.value) * 0.001)
+                    }
+                }
+            }
+        }
+    }
+
+    /// The value band the curve editor shows for a track: its full range, or with "fit" the span
+    /// of the selected track's own keyframes with some air around it.
+    func displayRange(_ target: TrackTarget) -> ClosedRange<Double> {
+        let full = range(target)
+        guard fitValues, target == selection, !target.isStepped,
+              let values = shot.track(target)?.keyframes.map(\.value), let low = values.min(), let high = values.max() else {
+            return full
+        }
+        let span = max(high - low, (full.upperBound - full.lowerBound) * 0.02)
+        let middle = (high + low) / 2
+        return (middle - span * 0.65)...(middle + span * 0.65)
+    }
+
+    /// Fastest the axis can go, in mm/s or degrees/s; nil for camera tracks.
+    func maxRate(_ target: TrackTarget) -> Double? {
+        guard case .axis(let axis) = target, let calibration = rig.calibration[axis] else { return nil }
+        return calibration.maxRate(rig.device(for: axis)?.kind ?? (axis == .tilt ? .pons : .slider))
+    }
+
     // MARK: files
 
+    /// Starts an empty shot. Undo brings the previous one back.
+    func newShot() {
+        edit { $0 = Shot(name: "", duration: $0.duration) }
+        fileURL = nil
+        playhead = 0
+        selectedKeys = []
+    }
+
+    /// Saves to the file the shot came from, or asks where if it has none yet.
     func save() {
+        guard let fileURL else { return saveAs() }
+        write(to: fileURL)
+    }
+
+    func saveAs() {
         let panel = NSSavePanel()
-        panel.nameFieldStringValue = shot.name + ".moco.json"
+        panel.nameFieldStringValue = (shot.name.isEmpty ? "Untitled" : shot.name) + ".moco.json"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try shot.encoded().write(to: url) } catch { message = "Couldn't save: \(error.localizedDescription)" }
+        if shot.name.isEmpty {
+            shot.name = url.lastPathComponent.replacingOccurrences(of: ".moco.json", with: "").replacingOccurrences(of: ".json", with: "")
+        }
+        write(to: url)
+    }
+
+    private func write(to url: URL) {
+        do {
+            try shot.encoded().write(to: url, options: .atomic)
+            fileURL = url
+        } catch {
+            message = "Couldn't save: \(error.localizedDescription)"
+        }
     }
 
     func open() {
@@ -517,7 +766,9 @@ final class AppModel: ObservableObject {
         do {
             let loaded = try Shot.decoded(from: Data(contentsOf: url))
             edit { $0 = loaded }
+            fileURL = url
             playhead = 0
+            selectedKeys = []
         } catch {
             message = "Couldn't open that file: \(error.localizedDescription)"
         }

@@ -54,7 +54,7 @@ struct FeedPanel: View {
                 }
                 .frame(width: 230)
                 Button("Save frame", action: saveFrame)
-                    .keyboardShortcut("s", modifiers: .command)
+                    .keyboardShortcut("s", modifiers: [.command, .option])
                     .disabled(feed.activeID == nil)
                     .help("Saves the current camera picture to Pictures/Moco")
                 if let savedNote {

@@ -38,6 +38,12 @@ struct ToolbarRow: View {
                 .textFieldStyle(.plain)
                 .font(.headline)
                 .frame(maxWidth: 220)
+            Button { model.newShot() } label: { Label("New", systemImage: "doc.badge.plus") }
+                .help("Start an empty shot (Cmd-N). Undo brings the old one back.")
+            Button { model.open() } label: { Label("Open", systemImage: "folder") }
+                .help("Open a saved shot (Cmd-O)")
+            Button { model.save() } label: { Label("Save", systemImage: "square.and.arrow.down") }
+                .help(model.fileURL.map { "Save to \($0.lastPathComponent) (Cmd-S)" } ?? "Save the shot to a file (Cmd-S)")
             Menu {
                 ForEach(model.presets) { preset in
                     Button { model.apply(preset) } label: {
