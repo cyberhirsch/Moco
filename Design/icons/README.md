@@ -13,6 +13,16 @@ Three concepts, each an SVG on the macOS icon grid: a 1024 px canvas with an 824
 | `concept-b-curve.svg` | An eased motion curve through three keyframes, blue background |
 | `concept-c-axes.svg` | A lens with the three moves around it in the track colours: tilt orange, pan teal, slide blue |
 
+Three logo marks followed, after the user asked for a logo and not an illustration:
+
+| File | Idea |
+| --- | --- |
+| `logo-1-keyframe-m.svg` | The letter M as one motion path with a keyframe at its turning point |
+| `logo-2-wave-m.svg` | A lowercase m in the axis colours, ending in the moving carriage |
+| `logo-3-diamond.svg` | A keyframe diamond cut by an ease curve |
+
+`logos-sheet.png` compares them the same way as `concepts-sheet.png`.
+
 `renders/<concept>/<concept>_<size>.png` holds each concept at 1024, 512, 256, 128, 64, 32 and 16 px.
 `concepts-sheet.png` shows all three large and at 64, 32 and 16 px on a light and a dark background.
 

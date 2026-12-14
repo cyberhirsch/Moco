@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Moco logo 2 "Arches": a lowercase m in the three axis colours, ending in the moving carriage. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3a3f4b"/><stop offset="1" stop-color="#14161b"/></linearGradient>
+    <linearGradient id="m" gradientUnits="userSpaceOnUse" x1="250" y1="0" x2="774" y2="0"><stop offset="0" stop-color="#0a84ff"/><stop offset=".5" stop-color="#40c8e0"/><stop offset="1" stop-color="#ff9f0a"/></linearGradient>
+  </defs>
+  <g fill="#000"><rect x="92" y="104" width="840" height="840" rx="194" opacity=".05"/><rect x="96" y="106" width="832" height="832" rx="190" opacity=".07"/><rect x="100" y="106" width="824" height="824" rx="186" opacity=".12"/></g>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <path d="M250 716V462A131 131 0 0 1 512 462V716M512 462A131 131 0 0 1 774 462V700" fill="none" stroke="url(#m)" stroke-width="104" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="774" cy="704" r="74" fill="#fff"/>
+</svg>
