@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Moco symbol "calibrate": calibration, a measured move. Template image: black on clear, tinted by the app. -->
+  <g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2.5" y="12.5" width="19" height="7.5" rx="1.5"/><path d="M6.5 12.5V15.5M10.2 12.5V16.5M13.8 12.5V15.5M17.5 12.5V16.5M4 6.5H20M6.5 4L4 6.5L6.5 9M17.5 4L20 6.5L17.5 9"/>
+  </g>
+</svg>

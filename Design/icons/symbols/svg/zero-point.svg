@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Moco symbol "zero-point": zero point, the origin positions are counted from. Template image: black on clear, tinted by the app. -->
+  <g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.5 17H8.5M15.5 17H21.5M12 3V9.5M9 6.5L12 9.5L15 6.5"/><circle cx="12" cy="17" r="3.5"/><circle cx="12" cy="17" r="0.6" fill="#000"/>
+  </g>
+</svg>

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">
+  <!-- Moco symbol "rig-demo": the simulated demo rig. Template image: black on clear, tinted by the app. -->
+  <g fill="none" stroke="#000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M2.5 19.5H21.5" stroke-dasharray="2.4 2.35"/><path d="M12 15.5V12.5"/><rect x="8.5" y="15.5" width="7" height="4" rx="1" fill="#000"/><rect x="7" y="5.5" width="10" height="7" rx="1.5"/><circle cx="12" cy="9" r="1.6"/>
+  </g>
+</svg>
