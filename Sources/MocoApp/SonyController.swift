@@ -19,7 +19,8 @@ final class SonyController: ObservableObject {
 
     @Published var host: String { didSet { UserDefaults.standard.set(host, forKey: "sony.host") } }
     @Published var user: String { didSet { UserDefaults.standard.set(user, forKey: "sony.user") } }
-    /// Kept in memory only: never saved, never written to the log.
+    /// Never written to the log. After a successful connection it is kept in a file only this
+    /// user can read, outside the project folder (see `CameraLogin`), so it cannot end up in git.
     @Published var password = ""
     @Published private(set) var wifiStatus = Status.off
     /// The Wi-Fi camera while it is connected. The feed takes live view pictures from it.
@@ -41,6 +42,7 @@ final class SonyController: ObservableObject {
     init() {
         host = UserDefaults.standard.string(forKey: "sony.host") ?? ""
         user = UserDefaults.standard.string(forKey: "sony.user") ?? ""
+        password = CameraLogin.password(host: host, user: user) ?? ""
     }
 
     /// 16 random bytes made once: the camera may remember a paired computer by them.
@@ -85,6 +87,7 @@ final class SonyController: ObservableObject {
                 try await camera.connect()
                 wifi = camera
                 wifiStatus = .on
+                if !name.isEmpty { CameraLogin.remember(host: address, user: name, password: password) }
             } catch {
                 wifiStatus = .failed(String(describing: error))
             }

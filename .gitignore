@@ -11,3 +11,6 @@ __pycache__/
 DerivedData/
 *.xcuserstate
 xcuserdata/
+# local settings and logins: never published
+camera-login.json
+*.local.json

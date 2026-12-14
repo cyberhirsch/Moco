@@ -68,7 +68,7 @@ struct SonyCameraSetup: View {
             Group {
                 TextField("Camera address, for example 192.168.1.20", text: $sony.host)
                 TextField("User name (only with Access Authen. on)", text: $sony.user)
-                SecureField("Password (not saved)", text: $sony.password)
+                SecureField("Password (remembered after connecting)", text: $sony.password)
             }
             .textFieldStyle(.roundedBorder)
             .disabled(sony.wifiStatus.isOn || sony.wifiStatus.isBusy)
