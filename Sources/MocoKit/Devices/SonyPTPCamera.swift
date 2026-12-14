@@ -30,6 +30,17 @@ public final class SonyPTPCamera: Camera {
     /// How long after a step the camera's focus position is read again.
     public var focusSettle: Duration = .milliseconds(120)
     public var focusProbeDelay: Duration = .milliseconds(450)
+
+    /// The ways this app knows to move focus. Which one a body obeys is found by trying. GAP(cam-focus).
+    public enum FocusMethod: String, Sendable, CaseIterable {
+        case notch = "step control D2D1"
+        case buttons = "near and far buttons D2D7/D2D8"
+        case absolute = "position property E042"
+    }
+
+    /// The way in use. After two steps in a row that leave the camera's focus readouts unchanged, the next one is tried.
+    public private(set) var focusMethod = FocusMethod.notch
+    private var focusMisses = 0
     public var isRecording: Bool { properties[Sony.recordingState]?.current == 1 }
 
     /// One line per step of the conversation with the camera, for the app's log.
@@ -146,6 +157,8 @@ public final class SonyPTPCamera: Camera {
         focusServo = nil
         focusTarget = nil
         focusDirection = nil
+        focusMethod = .notch
+        focusMisses = 0
         lastFocusState = ""
         #if os(macOS)
         tunnel?.close()
@@ -232,7 +245,8 @@ public final class SonyPTPCamera: Camera {
     private func describeProperties() {
         let wanted = [Sony.exposureMode, Sony.shutter, Sony.aperture, Sony.iso, Sony.whiteBalanceMode,
                       Sony.colourTemperature, Sony.focusMode, Sony.recordingState, Sony.liveViewStatus,
-                      Sony.saveDestination, Sony.batteryPercent, Sony.focusPosition, Sony.focusAdjustEnabled]
+                      Sony.saveDestination, Sony.batteryPercent, Sony.focusPosition, Sony.focusAdjustEnabled,
+                      Sony.autoFocusAdjustEnabled, Sony.focusAbsoluteSet, Sony.focusAbsolute]
         for code in wanted {
             guard let p = properties[code] else {
                 say("\(Sony.name(code)) (\(String(format: "%04X", code))): not reported")
@@ -251,6 +265,12 @@ public final class SonyPTPCamera: Camera {
 
     private func handle(_ event: PTPEvent) {
         if event.code == Sony.eventCaptured { captureEvents += 1 }
+        if event.code == Sony.eventOperationResult, event.params.count >= 2 {
+            // Seen on the A7C II: result 2 came with a focus step that moved nothing. What 1 looks like is not seen yet.
+            say(String(format: "camera's verdict on %04X %@: result %d", event.params[0] >> 16,
+                       Sony.name(UInt16(truncatingIfNeeded: event.params[0])), event.params[1]))
+            return
+        }
         if event.code == Sony.eventPropertyChanged {
             Task { try? await self.refresh() }
         } else if seenEvents.insert(event.code).inserted || event.code == Sony.eventCaptured {
@@ -484,28 +504,84 @@ public final class SonyPTPCamera: Camera {
         // Only the focus mode decides. The A7C II reports the steps-enabled flag (D235) as 0 and
         // not valid even in manual focus, so that flag must not hold a step back.
         if let mode, mode != Sony.focusModeManual { throw LinkError(Self.focusModeReason) }
-        let before = focusPosition
+        let before = focusReadouts
         try await sendFocus(step)
-        guard let before, focusProbe == nil else { return }
-        // Did the camera's focus position follow, and which way?
+        guard focusProbe == nil else { return }
+        // Did the camera's focus readouts follow, and which way?
         focusProbe = Task { [weak self] in
             guard let self else { return }
             try? await Task.sleep(for: self.focusProbeDelay)
             self.focusProbe = nil
-            guard self.isConnected, (try? await self.refresh()) != nil, let after = self.focusPosition else { return }
+            guard self.isConnected, (try? await self.refresh()) != nil else { return }
+            let after = self.focusReadouts
+            let text = "position \(Self.text(before.position)) -> \(Self.text(after.position)), "
+                + "absolute \(Self.text(before.absolute)) -> \(Self.text(after.absolute)) after a step of \(step) by the \(self.focusMethod.rawValue)"
             if after == before {
-                self.say("focus step: position stayed at \(Int(before)) after a step of \(step)")
+                self.focusMisses += 1
+                self.say("focus step: nothing moved: " + text)
+                let ways = self.usableFocusMethods
+                if self.focusMisses >= 2, ways.count > 1, let index = ways.firstIndex(of: self.focusMethod) {
+                    self.focusMethod = ways[(index + 1) % ways.count]
+                    self.focusMisses = 0
+                    self.say("focus step: trying the \(self.focusMethod.rawValue) from now on")
+                }
             } else {
-                self.focusDirection = (after > before) == (step > 0) ? 1 : -1
-                self.say("focus step: position went from \(Int(before)) to \(Int(after)) after a step of \(step); "
-                         + "farther \(self.focusDirection == 1 ? "raises" : "lowers") the position")
+                self.focusMisses = 0
+                if let was = before.position, let now = after.position, was != now {
+                    self.focusDirection = (now > was) == (step > 0) ? 1 : -1
+                }
+                self.say("focus step: moved: " + text
+                         + (self.focusDirection.map { "; farther \($0 == 1 ? "raises" : "lowers") the position" } ?? ""))
             }
         }
     }
 
+    private struct FocusReadouts: Equatable {
+        var position: UInt64?
+        var absolute: UInt64?
+    }
+
+    /// What the camera says about where focus is: the 0...100 position and the absolute number.
+    private var focusReadouts: FocusReadouts {
+        FocusReadouts(position: properties[Sony.focusPosition].flatMap { $0.enabled != 0 ? $0.current : nil },
+                      absolute: properties[Sony.focusAbsolute].flatMap { $0.enabled != 0 ? $0.current : nil })
+    }
+
+    private static func text(_ value: UInt64?) -> String { value.map { String($0) } ?? "none" }
+
+    /// The ways to move focus that this body offers at the moment.
+    private var usableFocusMethods: [FocusMethod] {
+        let controls = deviceInfo?.controls ?? []
+        var ways: [FocusMethod] = []
+        if controls.contains(Sony.focusAdjust) { ways.append(.notch) }
+        if controls.contains(Sony.focusNearButton), controls.contains(Sony.focusFarButton) { ways.append(.buttons) }
+        if properties[Sony.focusAbsoluteSet]?.isWritable == true, focusReadouts.absolute != nil { ways.append(.absolute) }
+        return ways.isEmpty ? [.notch] : ways
+    }
+
+    /// One focus step, by the way in use.
     private func sendFocus(_ step: Int) async throws {
-        let answer = try await op(Sony.control, [UInt32(Sony.focusAdjust)], send: Sony.encodeSigned16(step))
-        guard answer.isOK else { throw refusal("the focus step", answer) }
+        switch focusMethod {
+        case .notch:
+            let answer = try await op(Sony.control, [UInt32(Sony.focusAdjust)], send: Sony.encodeSigned16(step))
+            guard answer.isOK else { throw refusal("the focus step", answer) }
+        case .buttons:
+            // One press per call; a larger step holds the button longer.
+            let button = step < 0 ? Sony.focusNearButton : Sony.focusFarButton
+            try await press(button, down: true)
+            try await Task.sleep(for: pressDuration * abs(step))
+            try await press(button, down: false)
+        case .absolute:
+            guard let target = properties[Sony.focusAbsoluteSet], let now = focusReadouts.absolute else {
+                throw LinkError("the camera no longer offers its focus position for setting")
+            }
+            // A step of 1 is half a percent of the range the camera gives, or one unit where it gives none.
+            let range = target.range.count == 3 && target.range[0] < target.range[1] ? target.range : []
+            let unit = range.isEmpty ? 1 : max(Double(range[2]), Double(range[1] - range[0]) / 200)
+            var wanted = Double(now) + Double(step) * unit
+            if !range.isEmpty { wanted = min(max(wanted, Double(range[0])), Double(range[1])) }
+            try await write(Sony.focusAbsoluteSet, UInt64(max(wanted.rounded(), 0)))
+        }
     }
 
     private func startFocusServo() {

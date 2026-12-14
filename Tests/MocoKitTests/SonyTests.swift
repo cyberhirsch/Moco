@@ -350,7 +350,7 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertEqual(camera.capability(.iso).values, [100, 200, 400, 800, 1600, 3200])       // auto has no number
         XCTAssertEqual(camera.capability(.whiteBalance).range, 2500...9900)
         XCTAssertNil(camera.capability(.shutter).unavailableReason)
-        XCTAssertTrue(log().contains { $0.contains("read 9 of 9 entries (two lists)") })
+        XCTAssertTrue(log().contains { $0.contains("read 11 of 11 entries (two lists)") })
         XCTAssertFalse(log().contains { $0.contains("did not read cleanly") })
     }
 
@@ -359,7 +359,7 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertEqual(camera.deviceInfo?.version, 200)
         XCTAssertEqual(fake.operations.filter { $0.code == 0x9202 }.count, 3)
         XCTAssertEqual(camera.capability(.aperture).values, [1.8, 2, 2.8, 4, 5.6, 8])
-        XCTAssertTrue(log().contains { $0.contains("read 9 of 9 entries (one list)") })
+        XCTAssertTrue(log().contains { $0.contains("read 11 of 11 entries (one list)") })
     }
 
     func testSettingExposureSendsTheCamerasOwnValues() async throws {
@@ -451,7 +451,7 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertTrue(log().contains { $0.contains("focus mode 0x1, position 57, steps-enabled flag 0 (valid 0), control listed") })
         try await eventually { camera.focusDirection != nil }
         XCTAssertEqual(camera.focusDirection, 1)
-        XCTAssertTrue(log().contains { $0.contains("position went from 57 to 55 after a step of -2; farther raises") })
+        XCTAssertTrue(log().contains { $0.contains("moved: position 57 -> 55, absolute 570 -> 550 after a step of -2 by the step control D2D1; farther raises") })
         try await camera.focusStep(9)                                 // held to the largest step
         XCTAssertEqual(fake.operations.last?.data, Data(Bytes(hex: "07 00")))
     }
@@ -490,10 +490,48 @@ final class SonyCameraTests: XCTestCase {
     func testFocusThatDoesNotFollowStaysStepsOnly() async throws {
         let (camera, _, log) = try await focusBench(.init(focusMoves: false))
         try await camera.focusStep(7)
-        try await eventually { log().contains { $0.contains("position stayed at 57") } }
-        XCTAssertTrue(log().contains { $0.contains("position stayed at 57 after a step of 7") })
+        try await eventually { log().contains { $0.contains("nothing moved") } }
+        XCTAssertTrue(log().contains { $0.contains("nothing moved: position 57 -> 57, absolute 570 -> 570 after a step of 7") })
         XCTAssertFalse(camera.focusIsAbsolute)
         XCTAssertNotNil(camera.capability(.focus).unavailableReason)
+    }
+
+    /// Steps by hand until the camera has tried `count` ways of moving focus or one of them worked.
+    private func stepUntilItMoves(_ camera: SonyPTPCamera, _ log: () -> [String]) async throws {
+        for _ in 0..<8 where camera.focusDirection == nil {
+            let lines = log().count
+            try await camera.focusStep(2)
+            try await eventually { log().dropFirst(lines).contains { $0.contains("moved") } }
+        }
+    }
+
+    func testABodyThatIgnoresTheStepControlIsMovedWithTheButtons() async throws {
+        let (camera, fake, log) = try await focusBench(.init(focusObeys: .buttons))
+        try await stepUntilItMoves(camera, log)
+        XCTAssertEqual(camera.focusMethod, .buttons)
+        XCTAssertEqual(camera.focusDirection, 1)
+        XCTAssertTrue(log().contains { $0.contains("trying the near and far buttons D2D7/D2D8 from now on") })
+        XCTAssertEqual(fake.operations.filter { $0.params == [0xD2D1] }.count, 2)     // two tries, then the next way
+        XCTAssertEqual(fake.operations.suffix(2), [
+            .init(code: 0x9207, params: [0xD2D8], data: Data([2, 0])),
+            .init(code: 0x9207, params: [0xD2D8], data: Data([1, 0])),
+        ])
+        try await camera.set(.focus, to: 0.4)
+        try await eventually { fake.state.focusPosition == 40 }
+        XCTAssertEqual(fake.state.focusPosition, 40)
+    }
+
+    func testABodyThatOnlyTakesAPositionIsMovedThroughTheProperty() async throws {
+        let (camera, fake, log) = try await focusBench(.init(focusObeys: .absolute))
+        try await stepUntilItMoves(camera, log)
+        XCTAssertEqual(camera.focusMethod, .absolute)
+        XCTAssertTrue(log().contains { $0.contains("trying the position property E042 from now on") })
+        // A step of 2 is one percent of the range 0...1000: from 570 to 580.
+        XCTAssertEqual(fake.operations.last, .init(code: 0x9205, params: [0xE042], data: Data(Bytes(hex: "44 02"))))
+        XCTAssertEqual(fake.state.focusPosition, 58)
+        try await camera.set(.focus, to: 0.9)
+        try await eventually { fake.state.focusPosition == 90 }
+        XCTAssertEqual(fake.state.focusPosition, 90)
     }
 
     func testFocusStepsAreRefusedOutsideManualFocus() async throws {
