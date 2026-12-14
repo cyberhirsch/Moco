@@ -110,6 +110,8 @@ Camera connect, settings panel (shutter, ISO, aperture, white balance fixed/Kelv
 - Video: back to start, start record, run, stop record.
 - Focus as fourth axis: absolute on Sony SDK bodies, relative elsewhere, clearly labelled.
 - Save and load setups.
+- Stop motion: frame-by-frame capture. The rig steps to the next position, waits for the animator, and takes one frame on a key press or button; step back to redo a frame.
+- Onion skinning for stop motion: the last captured frames shown semi-transparent over the live picture, with adjustable opacity and number of frames.
 
 ### Phase 6: packaging
 

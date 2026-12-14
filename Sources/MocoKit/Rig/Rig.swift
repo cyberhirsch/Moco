@@ -75,6 +75,30 @@ public struct AxisCalibration: Codable, Equatable, Sendable {
         return be32(UInt32(bitPattern: Int32(min(max(raw, Double(Int32.min)), Double(Int32.max)))))
     }
 
+    /// True when jog direction 1 makes the device's step count rise. A property of the hardware,
+    /// so it survives recalibration.
+    public var directionOneRaisesSteps: Bool { directionOneIsPositive == (stepsPerUnit > 0) }
+
+    /// Steps per second for a speed value of 1. Also a property of the hardware.
+    public var stepsPerSecondPerSpeed: Double { unitsPerSecondPerSpeed * abs(stepsPerUnit) }
+
+    /// The calibration that follows from two known positions: the device counted `stepA` where the
+    /// axis stood at `unitsA` (mm or degrees) and `stepB` at `unitsB`.
+    public func recalibrated(stepA: Int, unitsA: Double, stepB: Int, unitsB: Double,
+                             range: ClosedRange<Double>? = nil) -> AxisCalibration? {
+        guard stepA != stepB, unitsA != unitsB else { return nil }
+        let raisesSteps = directionOneRaisesSteps
+        let stepRate = stepsPerSecondPerSpeed
+        var result = self
+        result.stepsPerUnit = Double(stepB - stepA) / (unitsB - unitsA)
+        result.zeroStep = Double(stepA) - unitsA * result.stepsPerUnit
+        result.directionOneIsPositive = raisesSteps == (result.stepsPerUnit > 0)
+        result.unitsPerSecondPerSpeed = stepRate / abs(result.stepsPerUnit)
+        if let range { result.range = range }
+        result.isProvisional = false
+        return result
+    }
+
     /// The calibration that follows from one measured move: the axis jogged in `direction` at speed
     /// value `speed` for `seconds`, the device counted `steps`, and the user measured `travel`
     /// (mm or degrees, positive) towards the positive side (right, right, up) or away from it.
@@ -102,6 +126,8 @@ public final class Rig {
     public let pons: ZeaponDevice?
     public var calibration: [Axis: AxisCalibration]
     public private(set) var isLinked = false
+    /// Off while calibrating, when the stored travel limits are the thing being measured.
+    public var limitsEnforced = true
 
     private struct Motion {
         var position: Double        // at `since`
@@ -163,14 +189,21 @@ public final class Rig {
     private func hasZeroPoint(_ axis: Axis) async throws -> Bool {
         guard let device = device(for: axis), device.isOpen,
               let frame = try await device.ask(Body.readPoint(index: 0), expect: ["0301"], addr: axis.addr),
-              frame.body.count >= 5 else { return false }
-        return frame.body[3] != 0 || frame.body[4] != 0          // an unset point has speed 0
+              frame.body.count >= 9 else { return false }
+        // The firmware counts a point as not set when its speed or its step is zero. Seen on the
+        // AXIS after it lost its reference: flag 01, speed 1200, step 00000000, and no counting.
+        let speedSet = frame.body[3] != 0 || frame.body[4] != 0
+        let stepSet = frame.body[5..<9].contains { $0 != 0 }
+        return speedSet && stepSet
     }
 
     /// Makes the place where the rig stands zero on every axis: clears the points stored in the
     /// devices and stores point 1 here. From then on the devices report positions.
     public func setZero() async throws {
-        for axis in axes { try await stop(axis) }
+        var before: [Axis: Int] = [:]
+        for axis in axes {
+            if try await stop(axis) != nil, !unreported.contains(axis) { before[axis] = lastStep[axis] }
+        }
         try await cleanPoints()
         for axis in axes {
             guard let device = device(for: axis) else { continue }
@@ -187,6 +220,20 @@ public final class Rig {
                     try? await Task.sleep(for: device.sendGap)
                 }
             }
+        }
+        // The step count restarts at zero here. Shift each calibration so the position in mm or
+        // degrees stays what it was; an axis that had lost its count has no position to keep, so
+        // it starts at zero with its limits opened up until it is calibrated by positions again.
+        for axis in axes {
+            guard var cal = calibration[axis] else { continue }
+            if let old = before[axis] {
+                cal.zeroStep -= Double(old)
+            } else {
+                cal.zeroStep = 0
+                let span = cal.range.upperBound - cal.range.lowerBound
+                cal.range = -span...span
+            }
+            calibration[axis] = cal
         }
         try await measureAll()
     }
@@ -234,11 +281,10 @@ public final class Rig {
         guard let device = device(for: axis), device.isOpen, let cal = calibration[axis] else { return }
         var wanted = rate
         let here = position(axis)
-        // Never push against a limit. Without a reported position the estimate has no known origin,
-        // so it cannot tell where the limits are and must not block a jog.
-        if !unreported.contains(axis), !cal.isProvisional,
-           (here <= cal.range.lowerBound && wanted < 0) || (here >= cal.range.upperBound && wanted > 0) {
-            wanted = 0
+        // Never run into a limit: the nearer the end, the slower, down to a stop on it. Without a
+        // reported position or a calibration the limits are unknown and must not block a jog.
+        if wanted != 0, let room = room(axis, towardsUpper: wanted > 0) {
+            wanted = room <= 0 ? 0 : (wanted > 0 ? 1 : -1) * min(abs(wanted), room / Self.limitApproachTime)
         }
         let speed = min(Int((abs(wanted) / cal.unitsPerSecondPerSpeed).rounded()),
                         Zeapon.jogSpeed(device.kind, percent: device.maxJogPercent))
@@ -253,6 +299,34 @@ public final class Rig {
         let actual = Double(speed) * cal.unitsPerSecondPerSpeed * (positive ? 1 : -1)
         motion[axis] = Motion(position: here, rate: actual, since: now(), measured: false, speedValue: speed)
         try await device.jog(addr: axis.addr, direction: direction, speed: speed)
+    }
+
+    /// Seconds an axis must still need to reach a limit at its current speed; nearer than that it is slowed.
+    static let limitApproachTime = 0.5
+
+    /// Travel left before the limit in one direction, in mm or degrees; nil when limits do not apply.
+    /// The devices report no position while moving, so the estimate is trusted a little less the
+    /// further the axis has gone since its last reading.
+    private func room(_ axis: Axis, towardsUpper: Bool) -> Double? {
+        guard limitsEnforced, !unreported.contains(axis), let cal = calibration[axis], !cal.isProvisional else { return nil }
+        let here = position(axis)
+        var room = towardsUpper ? cal.range.upperBound - here : here - cal.range.lowerBound
+        if let m = motion[axis], m.rate != 0 { room -= 0.03 * abs(here - m.position) }
+        return room
+    }
+
+    /// Slows or stops any axis that is nearing a travel limit. A jog keeps running on the device
+    /// until it is told otherwise, so this has to be called often while axes may be moving.
+    public func guardLimits() async {
+        for axis in Axis.allCases {
+            guard let m = motion[axis], m.rate != 0, let room = room(axis, towardsUpper: m.rate > 0),
+                  abs(m.rate) > room / Self.limitApproachTime else { continue }
+            do {
+                try await drive(axis, rate: m.rate)        // drive caps the rate for the room that is left
+            } catch {
+                _ = try? await stop(axis)
+            }
+        }
     }
 
     /// Jog from a control deflection of -1...1. Inside the dead zone the axis stops.

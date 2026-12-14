@@ -17,17 +17,25 @@ struct FeedPanel: View {
                     Image(decorative: frame, scale: 1)
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                } else {
+                    VStack(spacing: 8) {
+                        Image(systemName: "video.slash").font(.system(size: 44, weight: .light))
+                        Text("No signal").font(.title3)
+                        Text(feed.activeID == nil ? "Choose a camera under Picture." : "Waiting for the camera's picture…")
+                            .font(.caption)
+                    }
+                    .foregroundStyle(.white.opacity(0.55))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .accessibilityElement(children: .combine)
                 }
                 HStack {
-                    // The live picture path cannot read the camera's settings, so the demo values stay hidden.
-                    if feed.activeID == nil {
-                        Text(hud).font(.caption).monospacedDigit().foregroundStyle(.white)
-                    }
                     Spacer()
                     if model.isRecording {
                         Label("REC", systemImage: "record.circle.fill").font(.caption).foregroundStyle(.red)
                     }
-                    Text(feed.activeName ?? "Test scene").font(.caption).foregroundStyle(.white.opacity(0.7))
+                    if let name = feed.activeName {
+                        Text(name).font(.caption).foregroundStyle(.white.opacity(0.7))
+                    }
                 }
                 .padding(8)
             }
@@ -35,7 +43,7 @@ struct FeedPanel: View {
 
             HStack(spacing: 12) {
                 Picker("Picture", selection: Binding(get: { feed.activeID }, set: { feed.select($0) })) {
-                    Text("Test scene").tag(String?.none)
+                    Text("None").tag(String?.none)
                     ForEach(feed.sources) { source in
                         Text(source.name).tag(String?.some(source.id))
                     }
@@ -82,12 +90,6 @@ struct FeedPanel: View {
         }
     }
 
-    private var hud: String {
-        [CameraSetting.shutter, .aperture, .iso, .whiteBalance]
-            .map { $0.format(model.cameraValues[$0] ?? 0) }
-            .joined(separator: "   ")
-    }
-
     private func saveFrame() {
         do {
             savedNote = "Saved \(try feed.saveFrame().lastPathComponent)"
@@ -97,17 +99,11 @@ struct FeedPanel: View {
     }
 
     private func draw() {
-        if feed.activeID != nil {
-            // Keep the last picture until the camera delivers its first frame.
-            if let image = feed.currentImage() { renderer.show(image, peaking: peaking) }
+        guard feed.activeID != nil else {
+            renderer.clear()
             return
         }
-        func unit(_ axis: Axis) -> Double {
-            let range = model.range(.axis(axis))
-            let span = range.upperBound - range.lowerBound
-            return span > 0 ? ((model.positions[axis] ?? 0) - range.lowerBound) / span : 0.5
-        }
-        renderer.render(slide: unit(.slide), pan: unit(.pan) * 2 - 1, tilt: unit(.tilt) * 2 - 1,
-                        focus: model.cameraValues[.focus] ?? 0.5, peaking: peaking)
+        // Keep the last picture until the camera delivers its next frame.
+        if let image = feed.currentImage() { renderer.show(image, peaking: peaking) }
     }
 }

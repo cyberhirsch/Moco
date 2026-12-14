@@ -18,7 +18,8 @@ struct MainView: View {
             Divider()
             TimelinePanel().frame(height: 300)
         }
-        .alert("Moco", isPresented: Binding(get: { model.message != nil }, set: { if !$0 { model.message = nil } })) {
+        .alert("Moco", isPresented: Binding(get: { model.message != nil && !model.sheetShowsMessages },
+                                            set: { if !$0 { model.message = nil } })) {
             Button("OK") { model.message = nil }
         } message: {
             Text(model.message ?? "")
@@ -28,6 +29,8 @@ struct MainView: View {
 
 struct ToolbarRow: View {
     @EnvironmentObject var model: AppModel
+    @State private var namingPreset = false
+    @State private var newPresetName = ""
 
     var body: some View {
         HStack(spacing: 10) {
@@ -35,14 +38,41 @@ struct ToolbarRow: View {
                 .textFieldStyle(.plain)
                 .font(.headline)
                 .frame(maxWidth: 220)
-            Picker("Rig", selection: Binding(get: { model.rigKind }, set: { model.use($0) })) {
-                ForEach(AppModel.RigKind.allCases) { kind in
-                    Text(kind.rawValue).tag(kind)
+            Menu {
+                ForEach(model.presets) { preset in
+                    Button { model.apply(preset) } label: {
+                        if preset == model.currentPreset {
+                            Label(preset.name, systemImage: "checkmark")
+                        } else {
+                            Text(preset.name)
+                        }
+                    }
                 }
+                Divider()
+                Button("Save connected devices as preset…") {
+                    newPresetName = ""
+                    namingPreset = true
+                }
+                if !model.userPresets.isEmpty {
+                    Menu("Delete preset") {
+                        ForEach(model.userPresets) { preset in
+                            Button(preset.name, role: .destructive) { model.deletePreset(preset) }
+                        }
+                    }
+                }
+            } label: {
+                Text(model.currentPreset?.name ?? (model.devices.isEmpty ? "No devices" : "Custom setup"))
             }
-            .labelsHidden()
-            .frame(width: 210)
+            .frame(width: 230)
             .disabled(model.isBusy)
+            .help("Presets are sets of devices. Choosing one disconnects the current devices and connects its own.")
+            .alert("Save preset", isPresented: $namingPreset) {
+                TextField("Name", text: $newPresetName)
+                Button("Save") { model.savePreset(named: newPresetName) }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Saves the devices that are connected now, so they can be brought back together from this menu.")
+            }
             Spacer()
             Text(stateText).foregroundStyle(.secondary).monospacedDigit()
             Button { model.backToStart() } label: { Label("Back to start", systemImage: "backward.end") }

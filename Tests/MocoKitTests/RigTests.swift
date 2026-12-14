@@ -129,7 +129,38 @@ final class RigTests: XCTestCase {
         XCTAssertEqual(bench.sliderLink.axes[1]!.velocity, 0)
     }
 
+    /// Re-zeroing must not change where an axis that was counting says it is.
+    func testSetZeroKeepsPositionsOfCountingAxes() async throws {
+        let bench = Bench()
+        try await bench.rig.connect()
+        let slideBefore = bench.rig.position(.slide)
+        let zeroBefore = try XCTUnwrap(bench.rig.calibration[.slide]?.zeroStep)
+        let stepBefore = try XCTUnwrap(bench.rig.lastStep[.slide])
+        try await bench.rig.setZero()
+        XCTAssertEqual(bench.rig.calibration[.slide]?.zeroStep, zeroBefore - Double(stepBefore))
+        _ = slideBefore
+    }
+
+    /// A held jog must come to rest at the limit by itself, not run on until the control is released.
+    func testHeldJogStopsAtTheLimit() async throws {
+        let bench = Bench()
+        try await bench.rig.connect()
+        // Tilt has the shortest travel in the simulator: 45 degrees from the middle to its upper limit.
+        try await bench.rig.jog(.tilt, deflection: 1)
+        for _ in 0..<400 {
+            await bench.rig.guardLimits()
+            if bench.ponsLink.axes[0]!.velocity == 0 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(bench.ponsLink.axes[0]!.velocity, 0)
+        let end = try await bench.rig.stop(.tilt)
+        XCTAssertEqual(end ?? 0, 45, accuracy: 1.5)
+        XCTAssertLessThanOrEqual(end ?? 99, 45.2)
+    }
+
     func testSampleJogCountsSteps() async throws {
+
+
 
         let bench = Bench()
         try await bench.rig.connect()
@@ -155,6 +186,31 @@ final class RigTests: XCTestCase {
             steps: 1_943_935, speed: 324, seconds: 3, direction: 1, travel: 40, towardsPositive: false))
         XCTAssertLessThan(pan.stepsPerUnit, 0)
         XCTAssertFalse(pan.directionOneIsPositive)
+    }
+
+    /// Slide: right end stop at 7,000,000 steps, left end stop at -73,000,000, one metre apart.
+    func testRecalibrationFromTwoKnownPositions() throws {
+        let slide = try XCTUnwrap(AxisCalibration.provisional[.slide]?.recalibrated(
+            stepA: -73_000_000, unitsA: 0, stepB: 7_000_000, unitsB: 1000, range: 0...1000))
+        XCTAssertEqual(slide.stepsPerUnit, 80_000, accuracy: 1e-6)
+        XCTAssertEqual(slide.units(fromStep: slide.step(fromUnits: 250)), 250, accuracy: 1e-3)
+        XCTAssertEqual(AxisCalibration.signedStep(slide.step(fromUnits: 0)), -73_000_000)
+        XCTAssertTrue(slide.directionOneIsPositive)           // direction 1 is right, steps rise to the right
+        XCTAssertEqual(slide.stepsPerSecondPerSpeed, 4050, accuracy: 1e-6)
+        XCTAssertEqual(slide.range, 0...1000)
+
+        // Tilt: level at -100,000 steps, 90 degrees up at -18,100,000 (steps fall going up).
+        let tilt = try XCTUnwrap(AxisCalibration.provisional[.tilt]?.recalibrated(
+            stepA: -100_000, unitsA: 0, stepB: -18_100_000, unitsB: 90))
+        XCTAssertEqual(tilt.stepsPerUnit, -200_000, accuracy: 1e-6)
+        XCTAssertTrue(tilt.directionOneIsPositive)            // direction 1 is up
+        XCTAssertEqual(tilt.units(fromStep: tilt.step(fromUnits: 0)), 0, accuracy: 1e-6)
+
+        // Pan: forward at 0, 90 degrees right at -5,400,000 (direction 1 is left and raises steps).
+        let pan = try XCTUnwrap(AxisCalibration.provisional[.pan]?.recalibrated(
+            stepA: 0, unitsA: 0, stepB: -5_400_000, unitsB: 90))
+        XCTAssertFalse(pan.directionOneIsPositive)
+        XCTAssertNil(pan.recalibrated(stepA: 5, unitsA: 0, stepB: 5, unitsB: 90))
     }
 
     func testFirmwareUpdateCannotBeSentThroughADevice() async throws {

@@ -14,6 +14,9 @@ final class AppModel: ObservableObject {
     @Published var selectedKey: Keyframe.ID?
     @Published var positions: [Axis: Double] = [:]
     @Published var measured: [Axis: Bool] = [:]
+    /// The devices' own step count per axis as last reported (they report when an axis stops),
+    /// nil for an axis that is not counting. For debugging and calibration.
+    @Published var steps: [Axis: Int] = [:]
     @Published var battery: [DeviceKind: Int] = [:]
     @Published var deviceOpen: [DeviceKind: Bool] = [:]
     @Published var linked = false
@@ -29,24 +32,30 @@ final class AppModel: ObservableObject {
     @Published var strategy: Player.Strategy = .streamedSpeed { didSet { player.strategy = strategy } }
     @Published var whiteBalanceLocked = false
     @Published var message: String?
+    /// True while a sheet is open that shows `message` itself; the main window's alert stays away.
+    @Published var sheetShowsMessages = false
     @Published var canUndo = false
     @Published var canRedo = false
     @Published var snap = true
     @Published var logLines: [String] = []
 
-    enum RigKind: String, CaseIterable, Identifiable {
-        case demo = "Demo rig"
-        case bluetooth = "Zeapon over Bluetooth"
-        var id: String { rawValue }
-    }
+    /// The devices in the list under Devices, at most one slider and one head.
+    @Published private(set) var devices: [DeviceChoice] = RigPreset.demo.devices
+    /// Built-in presets first, then the user's own.
+    @Published private(set) var presets: [RigPreset] = RigPreset.builtIn + PresetStore.load()
 
-    /// Which rig this window drives. The demo rig is simulated; the Bluetooth rig is the real
-    /// slider and PONS behind the same types, with jog speed capped until it has been tested.
-    @Published private(set) var rigKind: RigKind = .demo
+    /// True when at least one device is real hardware.
+    var usesRealRig: Bool { devices.contains { !$0.isSimulated } }
+    /// The preset that matches the device list as it is now, if any.
+    var currentPreset: RigPreset? { presets.first { Set($0.devices) == Set(devices) } }
+    var userPresets: [RigPreset] { presets.filter { !RigPreset.builtIn.contains($0) } }
+
     private(set) var rig: Rig
     private(set) var camera: Camera
     private(set) var player: Player
-    var rigName: String { rigKind.rawValue }
+
+    /// Everything sent to and received from the real devices, for diagnosing hardware behaviour.
+    private let logFile = SessionLog()
 
     /// Control deflections -1...1 the user is holding right now.
     var jogDemand: [Axis: Double] = [:]
@@ -60,37 +69,53 @@ final class AppModel: ObservableObject {
         rig = Rig(slider: nil, pons: nil)
         camera = SimCamera()
         player = Player(rig: rig, camera: camera)
-        build(.demo)
+        shot.name = ""
+        build()
     }
 
-    private func build(_ kind: RigKind) {
-        let slider: ZeaponDevice
-        let pons: ZeaponDevice
-        switch kind {
-        case .demo:
-            slider = ZeaponDevice(kind: .slider, link: SimLink(kind: .slider))
-            pons = ZeaponDevice(kind: .pons, link: SimLink(kind: .pons))
-        case .bluetooth:
-            slider = ZeaponDevice(kind: .slider, link: BLELink(kind: .slider))
-            pons = ZeaponDevice(kind: .pons, link: BLELink(kind: .pons))
-            slider.maxJogPercent = 30
-            pons.maxJogPercent = 30
+    /// Axes that sit on real hardware in the current device list.
+    private var realAxes: Set<Axis> {
+        var axes: Set<Axis> = []
+        for device in devices where !device.isSimulated {
+            axes.formUnion(device.kind == .slider ? [.slide, .pan] : [.tilt])
         }
-        rigKind = kind
-        rig = Rig(slider: slider, pons: pons,
-                  calibration: kind == .bluetooth ? CalibrationStore.load() : AxisCalibration.simulated)
+        return axes
+    }
+
+    private func saveCalibration() throws {
+        try CalibrationStore.update(rig.calibration.filter { realAxes.contains($0.key) })
+    }
+
+    /// Makes the rig and player for the device list as it is now.
+    private func build() {
+        func make(_ kind: DeviceKind) -> ZeaponDevice? {
+            guard let choice = devices.first(where: { $0.kind == kind }) else { return nil }
+            return ZeaponDevice(kind: kind, link: choice.isSimulated ? SimLink(kind: kind) : BLELink(kind: kind))
+        }
+        let slider = make(.slider)
+        let pons = make(.pons)
+        var calibration = AxisCalibration.simulated
+        let measured = CalibrationStore.load()
+        for axis in realAxes { calibration[axis] = measured[axis] }
+        rig = Rig(slider: slider, pons: pons, calibration: calibration)
         camera = SimCamera()                    // GAP(cam-transport): no real camera backend yet
         player = Player(rig: rig, camera: camera)
         player.strategy = strategy
-        for device in [slider, pons] {
+        for device in [slider, pons].compactMap({ $0 }) {
             device.log = { [weak self] entry in self?.append(entry) }
         }
         player.onChange = { [weak self] in self?.playerChanged() }
     }
 
-    /// Switches between the demo rig and the real one. Everything is stopped first.
-    func use(_ kind: RigKind) {
-        guard kind != rigKind else { return }
+    /// Replaces the device list. Everything is stopped and disconnected first, then the new set connects.
+    private func setDevices(_ wanted: [DeviceChoice]) {
+        var list: [DeviceChoice] = []
+        for device in wanted {                              // one slider and one head; the later choice wins
+            list.removeAll { $0.kind == device.kind }
+            list.append(device)
+        }
+        list.sort { $0.kind == .slider && $1.kind != .slider }
+        guard list != devices else { return }
         Task {
             jogDemand = [:]
             jogApplied = [:]
@@ -98,9 +123,41 @@ final class AppModel: ObservableObject {
             await rig.disconnect()
             await camera.disconnect()
             battery = [:]
-            build(kind)
+            deviceOpen = [:]
+            devices = list
+            build()
             await connect()
         }
+    }
+
+    func add(_ device: DeviceChoice) { setDevices(devices + [device]) }
+    func remove(_ device: DeviceChoice) { setDevices(devices.filter { $0 != device }) }
+    func apply(_ preset: RigPreset) { setDevices(preset.devices) }
+
+    /// Saves the devices that are connected now (or, if none is, the ones in the list) under a name.
+    func savePreset(named rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        guard !RigPreset.builtIn.contains(where: { $0.name == name }) else {
+            message = "\"\(name)\" is a built-in preset. Choose another name."
+            return
+        }
+        let connected = devices.filter { deviceOpen[$0.kind] == true }
+        let preset = RigPreset(name: name, devices: connected.isEmpty ? devices : connected)
+        guard !preset.devices.isEmpty else {
+            message = "There are no devices to save. Add one under Devices first."
+            return
+        }
+        var own = userPresets.filter { $0.name != name }
+        own.append(preset)
+        do { try PresetStore.save(own) } catch { message = "Couldn't save the preset. \(error)" }
+        presets = RigPreset.builtIn + own
+    }
+
+    func deletePreset(_ preset: RigPreset) {
+        let own = userPresets.filter { $0 != preset }
+        do { try PresetStore.save(own) } catch { message = "Couldn't delete the preset. \(error)" }
+        presets = RigPreset.builtIn + own
     }
 
     // MARK: lifecycle
@@ -147,7 +204,12 @@ final class AppModel: ObservableObject {
     /// Makes the place where the rig stands zero. Clears the points stored in the devices.
     func setZero() {
         Task {
-            do { try await rig.setZero() } catch { message = "Couldn't set the zero point. \(error)" }
+            do {
+                try await rig.setZero()
+                if usesRealRig { try saveCalibration() }
+            } catch {
+                message = "Couldn't set the zero point. \(error)"
+            }
             refresh()
         }
     }
@@ -178,12 +240,57 @@ final class AppModel: ObservableObject {
             return false
         }
         rig.calibration[axis] = updated
-        do { try CalibrationStore.save(rig.calibration) } catch { message = "Couldn't save the calibration. \(error)" }
+        do { try saveCalibration() } catch { message = "Couldn't save the calibration. \(error)" }
+        Task { try? await rig.measureAll(); refresh() }
+        return true
+    }
+
+    /// Calibration switches the travel limits off, since it has to reach the real ends.
+    func enforceLimits(_ on: Bool) {
+        rig.limitsEnforced = on
+        sheetShowsMessages = !on                    // the calibration sheet is open exactly while limits are off
+    }
+
+    /// Stops the axis and returns the device's step count there; nil (with a message) if it has none.
+    func captureStep(_ axis: Axis) async -> Int? {
+        jogDemand[axis] = 0
+        jogApplied[axis] = 0
+        let answered: Bool
+        do {
+            answered = try await rig.stop(axis) != nil
+        } catch {
+            message = "Couldn't read the \(axis.rawValue) position. \(error)"
+            return nil
+        }
+        refresh()
+        if rig.unreported.contains(axis) {
+            message = "The \(axis.rawValue) axis does not report its position. Set the zero point first."
+            return nil
+        }
+        // Without an answer the last known step would be stale, and a stale value calibrates wrongly.
+        guard answered, let step = rig.lastStep[axis] else {
+            message = "The \(axis.rawValue) axis did not answer when asked for its position. Check that it is still connected, then press It's there again."
+            return nil
+        }
+        return step
+    }
+
+    /// Calibrates an axis from two positions the user drove it to, and saves the result.
+    func calibrate(_ axis: Axis, stepA: Int, unitsA: Double, stepB: Int, unitsB: Double,
+                   range: ClosedRange<Double>? = nil) -> Bool {
+        guard let updated = rig.calibration[axis]?.recalibrated(stepA: stepA, unitsA: unitsA, stepB: stepB,
+                                                                unitsB: unitsB, range: range) else {
+            message = "The \(axis.rawValue) axis read \(stepA.formatted()) steps at the first position and \(stepB.formatted()) at the second, so there is nothing to calibrate from. Jog it to the second position and try again."
+            return false
+        }
+        rig.calibration[axis] = updated
+        do { try saveCalibration() } catch { message = "Couldn't save the calibration. \(error)" }
         Task { try? await rig.measureAll(); refresh() }
         return true
     }
 
     private func tick() async {
+        await rig.guardLimits()
         refresh()
         guard !player.state.isBusy else { return }
         for axis in Axis.allCases {
@@ -199,6 +306,7 @@ final class AppModel: ObservableObject {
         for axis in Axis.allCases {
             positions[axis] = rig.position(axis)
             measured[axis] = rig.isMeasured(axis)
+            steps[axis] = rig.unreported.contains(axis) ? nil : rig.lastStep[axis]
         }
         deviceOpen[.slider] = rig.slider?.isOpen ?? false
         deviceOpen[.pons] = rig.pons?.isOpen ?? false
@@ -220,6 +328,7 @@ final class AppModel: ObservableObject {
     private func append(_ entry: LogEntry) {
         let arrow = entry.direction == .tx ? "->" : (entry.direction == .rx ? "<-" : "--")
         logLines.append("\(entry.device.rawValue) \(arrow) \(entry.text)")
+        logFile.write("\(entry.device.rawValue) \(arrow) \(entry.text)")
         if logLines.count > 400 { logLines.removeFirst(200) }
     }
 

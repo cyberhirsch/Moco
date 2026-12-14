@@ -7,18 +7,31 @@ struct DevicesPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             PanelTitle("Devices")
-            deviceRow("AXIS slider", open: model.deviceOpen[.slider] ?? false, detail: battery(.slider)) {
-                toggle(.slider)
+            ForEach(model.devices) { device in
+                deviceRow(device.title, open: model.deviceOpen[device.kind] ?? false, detail: battery(device.kind),
+                          action: { toggle(device.kind) }, remove: { model.remove(device) })
             }
-            deviceRow("PONS head", open: model.deviceOpen[.pons] ?? false, detail: battery(.pons)) {
-                toggle(.pons)
+            if model.camera is SimCamera {
+                deviceRow("No camera", open: false, detail: "", action: nil)
+            } else {
+                deviceRow(model.camera.name, open: model.cameraConnected, detail: model.isRecording ? "REC" : "", action: nil)
             }
-            deviceRow(model.camera.name, open: model.cameraConnected, detail: model.isRecording ? "REC" : "", action: nil)
             if model.deviceOpen[.slider] == true, model.deviceOpen[.pons] == true, !model.linked {
                 Text("Slider and head are not linked.").font(.caption).foregroundStyle(.orange)
             }
 
-            if model.rigKind == .bluetooth, model.deviceOpen.values.contains(true) {
+            Menu("Add device") {
+                ForEach(DeviceChoice.allCases) { device in
+                    Button(device.menuTitle) { model.add(device) }
+                        .disabled(model.devices.contains(device))
+                }
+            }
+            .controlSize(.small)
+            .fixedSize()
+            .disabled(model.isBusy)
+            .help("Adds a device to the list and connects to it. A second slider or head replaces the first.")
+
+            if model.usesRealRig, model.deviceOpen.values.contains(true) {
                 RigSetupSection()
             }
 
@@ -41,15 +54,18 @@ struct DevicesPanel: View {
 
             PanelTitle("Position").padding(.top, 6)
             ForEach(Axis.allCases) { axis in
-                HStack {
-                    Circle().fill(TrackTarget.axis(axis).color).frame(width: 8, height: 8)
-                    Text(axis.title)
-                    Spacer()
-                    Text(model.format(.axis(axis), model.positions[axis] ?? 0))
-                        .monospacedDigit()
-                        .foregroundStyle(model.measured[axis] == true ? Color.primary : Color.secondary)
-                        .help(model.measured[axis] == true ? "Measured" : "Estimated while moving")
-                    KeyButton(target: .axis(axis))
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack {
+                        Circle().fill(TrackTarget.axis(axis).color).frame(width: 8, height: 8)
+                        Text(axis.title)
+                        Spacer()
+                        Text(model.format(.axis(axis), model.positions[axis] ?? 0))
+                            .monospacedDigit()
+                            .foregroundStyle(model.measured[axis] == true ? Color.primary : Color.secondary)
+                            .help(model.measured[axis] == true ? "Measured" : "Estimated while moving")
+                        KeyButton(target: .axis(axis))
+                    }
+                    StepReadout(axis: axis).padding(.leading, 16)
                 }
             }
             Spacer()
@@ -65,7 +81,8 @@ struct DevicesPanel: View {
         if model.deviceOpen[kind] == true { model.disconnect(kind) } else { model.reconnect() }
     }
 
-    private func deviceRow(_ name: String, open: Bool, detail: String, action: (() -> Void)?) -> some View {
+    private func deviceRow(_ name: String, open: Bool, detail: String, action: (() -> Void)?,
+                           remove: (() -> Void)? = nil) -> some View {
         HStack {
             Circle().fill(open ? Color.green : Color.gray).frame(width: 8, height: 8)
             Text(name)
@@ -73,6 +90,14 @@ struct DevicesPanel: View {
             Text(detail).monospacedDigit().foregroundStyle(.secondary)
             if let action {
                 Button(open ? "Disconnect" : "Connect", action: action).controlSize(.small)
+            }
+            if let remove {
+                Button(action: remove) { Image(systemName: "minus.circle") }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.secondary)
+                    .help("Remove \(name) from the list")
+                    .accessibilityLabel("Remove \(name)")
+                    .disabled(model.isBusy)
             }
         }
     }
@@ -140,5 +165,25 @@ struct JogStrip: View {
                 }
         )
         .accessibilityLabel("Slide jog")
+    }
+}
+
+/// The device's raw step count for one axis, for debugging and calibration.
+struct StepReadout: View {
+    @EnvironmentObject var model: AppModel
+    let axis: Axis
+
+    var body: some View {
+        Group {
+            if let steps = model.steps[axis] {
+                Text("\(steps.formatted()) steps")
+            } else {
+                Text("not counting").foregroundStyle(.orange)
+            }
+        }
+        .font(.caption2)
+        .monospacedDigit()
+        .foregroundStyle(.secondary)
+        .help("The device's own step count, updated each time the axis stops. \"Not counting\" means it has no zero point.")
     }
 }

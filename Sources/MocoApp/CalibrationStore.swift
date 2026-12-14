@@ -20,14 +20,19 @@ enum CalibrationStore {
         return result
     }
 
-    /// Writes the axes that have been measured; guesses are not saved.
-    static func save(_ calibration: [Axis: AxisCalibration]) throws {
+    /// Saves the measured calibration of the given axes and keeps what is on file for the others.
+    /// Guesses are not saved.
+    static func update(_ calibration: [Axis: AxisCalibration]) throws {
         guard let file else { return }
-        let measured = calibration.filter { !$0.value.isProvisional }
+        var named: [String: AxisCalibration] = [:]
+        if let data = try? Data(contentsOf: file),
+           let saved = try? JSONDecoder().decode([String: AxisCalibration].self, from: data) {
+            named = saved
+        }
+        for (axis, value) in calibration where !value.isProvisional { named[axis.rawValue] = value }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let named = Dictionary(uniqueKeysWithValues: measured.map { ($0.key.rawValue, $0.value) })
         try encoder.encode(named).write(to: file, options: .atomic)
     }
 }
