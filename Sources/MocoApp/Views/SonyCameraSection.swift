@@ -63,7 +63,7 @@ struct SonyCameraSetup: View {
     private var wifi: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Wi-Fi").font(.headline)
-            Text("Sets shutter, aperture, ISO and white balance, takes pictures, records, and delivers a live picture. Not yet confirmed on a camera.")
+            Text("Sets shutter, aperture, ISO and white balance, takes pictures, records, and delivers a live picture. Works on an A7C II; other bodies are untried.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Group {
                 TextField("Camera address, for example 192.168.1.20", text: $sony.host)
@@ -110,7 +110,7 @@ struct SonyCameraSetup: View {
     private var bluetooth: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Bluetooth remote").font(.headline)
-            Text("Presses buttons only: shutter, record, AF-ON, focus and zoom. It cannot set shutter, aperture, ISO or white balance and has no picture. Not yet confirmed on a camera.")
+            Text("Presses buttons only: shutter, record, AF-ON, focus and zoom. It cannot set shutter, aperture, ISO or white balance and has no picture. Pairing with a Mac is not confirmed yet.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
                 if sony.remoteStatus.isOn {

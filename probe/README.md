@@ -1,9 +1,9 @@
 # Zeapon AXIS + PONS hardware probe
 
 Small Python scripts that test the protocol read from the Zeapon app against the real slider and head.
-Everything they send comes from [PROTOCOL.md](../docs/PROTOCOL.md), which is **not yet confirmed on hardware**.
+Everything they send comes from [PROTOCOL.md](../docs/PROTOCOL.md), which is confirmed on hardware only in part; [GAPS.md](../docs/GAPS.md) lists what was measured.
 
-Status: tested against the built-in simulator only. The Bluetooth path has never run.
+Status: used on an AXIS slider (firmware 1.4.4) with one PONS (firmware 1.6.3) for scan, services, info, positions, jog, stored points and one run. The speed stream, computed positions and the slider-alone steps have not been run on hardware.
 
 ## Setup on the Mac (once)
 

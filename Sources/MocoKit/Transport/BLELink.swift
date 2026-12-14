@@ -4,7 +4,7 @@ import Foundation
 
 /// Bluetooth LE link to a slider or a PONS.
 ///
-/// Written from docs/PROTOCOL.md and never run against hardware. GAP(names): the device is
+/// Written from docs/PROTOCOL.md and in use on an AXIS slider (fw 1.4.4) and a PONS (fw 1.6.3). The device is
 /// found by its advertised name, and the service and characteristic ids are the ones the
 /// vendor app uses.
 @MainActor

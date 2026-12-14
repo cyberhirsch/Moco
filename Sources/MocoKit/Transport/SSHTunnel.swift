@@ -3,7 +3,7 @@ import Foundation
 /// What `ssh` is started with and how its complaints are read. Plain values, so it can be tested
 /// without a camera. With "Access Authen." on, a Sony camera only accepts PTP/IP through an SSH
 /// tunnel: log in with the user name and password the camera shows, forward a local port to the
-/// camera's own port 15740. Never run against a camera yet. GAP(cam-transport).
+/// camera's own port 15740. Connects to an A7C II (2026-12-14); other bodies are untried.
 public enum SSHTunnelCommand {
     /// Name of the environment variable the password travels in. It is never put on the command line.
     public static let passwordVariable = "MOCO_SSH_PASSWORD"
