@@ -14,6 +14,7 @@ let package = Package(
             name: "MocoApp",
             dependencies: ["MocoKit"],
             exclude: ["Info.plist"],
+            resources: [.copy("Resources/AppIcon.icns")],     // Dock icon; source in Design/icons
             linkerSettings: [
                 // Embeds Info.plist in the binary so camera and Bluetooth permission prompts work
                 // when the app is started with `swift run`, without an .app bundle.

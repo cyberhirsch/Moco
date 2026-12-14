@@ -1,8 +1,30 @@
 # Moco icons
 
-Original artwork for the Moco app. Nothing here is wired into the app yet.
+Original artwork for the Moco app.
 
-## App icon (`app-icon/`)
+## The app icon
+
+`app-icon/moco-icon.svg` is the icon: the letter M drawn as one motion path in the axis colours
+(slide blue, pan teal, tilt orange) with a keyframe at its turning point. `app-icon/final/` holds it
+at 1024, 512, 256, 128, 64, 32 and 16 px, and `app-icon/AppIcon.icns` is built from those.
+A copy of the `.icns` at `Sources/MocoApp/Resources/AppIcon.icns` is a package resource that
+`MocoApp.swift` sets as the Dock icon at launch. After changing the SVG, rebuild both:
+
+```bash
+cd Design/icons/app-icon
+swiftc -O ../tools/render.swift -o /tmp/moco-render
+for n in 1024 512 256 128 64 32 16; do /tmp/moco-render png moco-icon.svg final/moco-icon_$n.png $n; done
+I=/tmp/AppIcon.iconset; rm -rf $I; mkdir $I
+for n in 16 32 128 256 512; do cp final/moco-icon_$n.png $I/icon_${n}x${n}.png; done
+cp final/moco-icon_32.png $I/icon_16x16@2x.png;     cp final/moco-icon_64.png $I/icon_32x32@2x.png
+cp final/moco-icon_256.png $I/icon_128x128@2x.png;  cp final/moco-icon_512.png $I/icon_256x256@2x.png
+cp final/moco-icon_1024.png $I/icon_512x512@2x.png
+iconutil -c icns $I -o AppIcon.icns && cp AppIcon.icns ../../../Sources/MocoApp/Resources/AppIcon.icns
+```
+
+Everything below is earlier exploration and is not used by the app.
+
+## Earlier concepts (`app-icon/`)
 
 Three concepts, each an SVG on the macOS icon grid: a 1024 px canvas with an 824 px rounded square
 (corner radius 186) inset 100 px, plus a soft shadow below it.
