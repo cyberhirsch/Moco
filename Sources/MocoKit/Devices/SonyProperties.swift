@@ -40,6 +40,10 @@ public enum Sony {
     public static let focusPosition: UInt16 = 0xD24C
     /// 1 while the camera accepts focus steps (it is in manual focus), 0 while it does not.
     public static let focusAdjustEnabled: UInt16 = 0xD235
+    public static let autoFocusAdjustEnabled: UInt16 = 0xD236
+    /// Focus position as a number the camera accepts back: write `focusAbsoluteSet`, read `focusAbsolute`.
+    public static let focusAbsoluteSet: UInt16 = 0xE042
+    public static let focusAbsolute: UInt16 = 0xE043
 
     // Controls
     public static let halfPress: UInt16 = 0xD2C1
@@ -47,6 +51,9 @@ public enum Sony {
     public static let movieButton: UInt16 = 0xD2C8
     /// Manual focus step: a signed 16-bit number, -7 (near, large) ... 7 (far, large).
     public static let focusAdjust: UInt16 = 0xD2D1
+    /// Buttons that move focus one step nearer or farther.
+    public static let focusNearButton: UInt16 = 0xD2D7
+    public static let focusFarButton: UInt16 = 0xD2D8
 
     public static let buttonUp: UInt64 = 1
     public static let buttonDown: UInt64 = 2
@@ -54,6 +61,8 @@ public enum Sony {
     // Events
     public static let eventPropertyChanged: UInt16 = 0xC203
     public static let eventCaptured: UInt16 = 0xC206
+    /// The camera's verdict on a control: parameters are operation << 16 | control code, then a result.
+    public static let eventOperationResult: UInt16 = 0xC222
 
     public static let whiteBalanceKelvinMode: UInt64 = 0x8012
     public static let focusModeManual: UInt64 = 0x0001
@@ -314,6 +323,11 @@ public enum Sony {
         case saveDestination: return "save destination"
         case focusPosition: return "focus position"
         case focusAdjustEnabled: return "focus steps enabled"
+        case autoFocusAdjustEnabled: return "autofocus adjust enabled"
+        case focusAbsoluteSet: return "focus position to set"
+        case focusAbsolute: return "focus position (absolute)"
+        case focusNearButton: return "focus near button"
+        case focusFarButton: return "focus far button"
         case halfPress: return "half press"
         case release: return "release"
         case movieButton: return "movie button"

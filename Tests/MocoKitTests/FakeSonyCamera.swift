@@ -26,6 +26,8 @@ final class FakeSonyCamera: @unchecked Sendable {
         /// Whether the lens follows focus steps, and whether "farther" raises the reported position.
         var focusMoves = true
         var farRaisesPosition = true
+        /// Which way of moving focus this body obeys; the others are accepted and do nothing.
+        var focusObeys = SonyPTPCamera.FocusMethod.notch
         /// Protocol version answered in the handshake: 300 sends two choice lists, 200 one.
         var version: UInt16 = 300
         /// Answer to the first few GetExtDeviceInfo requests, as a busy camera gives.
@@ -239,6 +241,10 @@ final class FakeSonyCamera: @unchecked Sendable {
         case (Sony.iso, 4): next.iso = data.le32(0) ?? 0
         case (Sony.aperture, 2): next.aperture = data.le16(0) ?? 0
         case (Sony.whiteBalanceMode, 2): next.whiteBalanceMode = data.le16(0) ?? 0
+        case (Sony.focusAbsoluteSet, 2):
+            if next.focusObeys == .absolute, next.focusMode == 1, next.focusMoves {
+                next.focusPosition = UInt8(min((Int(data.le16(0) ?? 0) + 5) / 10, 100))
+            }
         case (Sony.colourTemperature, 2):
             guard next.whiteBalanceMode == 0x8012 else { return false }
             next.kelvin = data.le16(0) ?? 0
@@ -250,9 +256,12 @@ final class FakeSonyCamera: @unchecked Sendable {
 
     private func press(_ code: UInt16, _ data: Data) {
         let down = data.le16(0) == 2
-        if code == Sony.focusAdjust, state.focusMode == 1, state.focusMoves, let raw = data.le16(0) {
-            let step = Int(Int16(bitPattern: raw)) * (state.farRaisesPosition ? 1 : -1)
-            state.focusPosition = UInt8(min(max(Int(state.focusPosition) + step, 0), 100))
+        if code == Sony.focusAdjust, let raw = data.le16(0) {
+            if state.focusObeys == .notch { moveFocus(Int(Int16(bitPattern: raw))) }
+            return
+        }
+        if code == Sony.focusNearButton || code == Sony.focusFarButton {
+            if down, state.focusObeys == .buttons { moveFocus(code == Sony.focusFarButton ? 1 : -1) }
             return
         }
         if code == Sony.movieButton, down {
@@ -270,6 +279,12 @@ final class FakeSonyCamera: @unchecked Sendable {
         }
     }
 
+    private func moveFocus(_ step: Int) {
+        guard state.focusMode == 1, state.focusMoves else { return }
+        let signed = step * (state.farRaisesPosition ? 1 : -1)
+        state.focusPosition = UInt8(min(max(Int(state.focusPosition) + signed, 0), 100))
+    }
+
     // MARK: data the camera sends
 
     private func deviceInfo() -> Data {
@@ -279,7 +294,8 @@ final class FakeSonyCamera: @unchecked Sendable {
                           Sony.recordingState, Sony.iso]
         out.appendLE(UInt32(properties.count))
         properties.forEach { out.appendLE($0) }
-        let controls = [Sony.halfPress, Sony.release, Sony.movieButton, Sony.focusAdjust]
+        let controls = [Sony.halfPress, Sony.release, Sony.movieButton, Sony.focusAdjust,
+                        Sony.focusNearButton, Sony.focusFarButton]
         out.appendLE(UInt32(controls.count))
         controls.forEach { out.appendLE($0) }
         return out
@@ -330,6 +346,10 @@ final class FakeSonyCamera: @unchecked Sendable {
         // that is 0 and not valid even in manual focus.
         entry(Sony.focusPosition, type: 2, settable: false, enabled: 2, value: s.focusPosition, range: [UInt8(0), 100, 1])
         entry(Sony.focusAdjustEnabled, type: 2, settable: false, enabled: 0, value: UInt8(0))
+        // The absolute position in this fake's own units: ten per position step.
+        entry(Sony.focusAbsoluteSet, type: 4, settable: true, enabled: 1, value: UInt16(s.focusPosition) * 10,
+              range: [UInt16(0), 1000, 1])
+        entry(Sony.focusAbsolute, type: 4, settable: false, enabled: 2, value: UInt16(s.focusPosition) * 10)
         entry(Sony.iso, type: 6, settable: true, enabled: 1, value: s.iso,
               choices: [UInt32(0x00FF_FFFF), 100, 200, 400, 800, 1600, 3200])
 

@@ -10,7 +10,9 @@ How Moco talks to a Sony camera, what is built, and how to run the first test on
 - Live view: object info 82 bytes, then pictures of about 47 kB; the header gives offset and size as implemented.
 - Focus: mode `500A` = 1 in manual focus; position `D24C` is a readout 0...100 (valid, read only); the "steps enabled" flag `D235` is 0 and marked not valid even in manual focus; the step control `D2D1` is in the camera's control list.
 
-The owner's report for that session: "the rest works nicely" apart from focus. Setting values, taking a picture and recording do not appear in a kept log yet, so they are reported as working but not logged. **No focus step has reached the camera so far**: the first build's steps did nothing visible, the second refused the step because of the `D235` flag. What the camera answers to a step is still open. The Bluetooth remote has not connected to a camera yet.
+The owner's report for that session: "the rest works nicely" apart from focus. Setting values, taking a picture and recording do not appear in a kept log yet, so they are reported as working but not logged. The Bluetooth remote has not connected to a camera yet.
+
+**Focus steps, second test (19:03):** in movie mode M with manual focus, the step control `D2D1` was sent five times (+3 three times, -3 twice). Each time the camera answered OK (0x2001), then sent event `0xC222` with parameters `9207D2D1`, 2, 0, and the focus position stayed at 94. So the camera accepts the command and does not move the lens; result 2 in that event presumably means "not carried out". The camera also lists two focus buttons (`D2D7`, `D2D8`) and reports the properties `E042` and `E043`, which other software names "focus position to set" and "focus position (absolute)". Moco now tries those in turn: after two steps that leave both focus readouts unchanged it switches from the step control to the buttons, then to the position property, and says so in the log. None of the three has moved the lens on a camera yet.
 
 Every camera log line is written to `~/Library/Logs/Moco/session-<start time>.log`, so a test leaves a record without copying anything.
 
@@ -73,6 +75,9 @@ Then, on the command connection:
 | Movie button | 0xD2C8 | button |
 | Focus step | 0xD2D1 | signed 16 bit, -7 (near) ... 7 (far) |
 | Focus position | 0xD24C | 8 bit readout, 0 ... 100 |
+| Focus buttons near, far | 0xD2D7, 0xD2D8 | button; tried when the step control moves nothing |
+| Focus position to set, absolute readout | 0xE042, 0xE043 | tried last; units unknown |
+| Verdict on a control | event 0xC222 | operation << 16 \| control, result (2 seen with a step that moved nothing) |
 | Capture done | event 0xC206 | |
 
 A picture is: half press down, release down, release up, half press up, then wait for event 0xC206 (for the exposure time plus 3 s; if none comes, Moco logs it and carries on). Recording is: movie button down, up, then wait for the recording state to change.
@@ -95,7 +100,7 @@ Everything on hardware. In order of how likely it is to need a change:
 1. The direct route without SSH. (The SSH login worked on the A7C II on 2026-12-14.)
 2. The capture-done event and its timing (GAP `cam-latency`).
 3. Whether the movie button toggles on a press as assumed, or starts on "down" and stops on "up".
-4. The focus step control: what the camera answers, how far one step moves the position, and whether stepping to a position is accurate and repeatable enough for keyframes.
+4. How focus is moved at all on this body (see the second test above), then how far one step moves the position and whether stepping to a position is repeatable enough for keyframes. Worth trying by hand: the same arrows in a still photo mode instead of movie mode.
 5. Live view object header on this body.
 6. Pairing the Bluetooth remote with a Mac.
 7. Which values each mode allows (the camera says so itself; Moco disables a setting the camera marks read-only).
