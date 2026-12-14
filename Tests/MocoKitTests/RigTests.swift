@@ -95,14 +95,66 @@ final class RigTests: XCTestCase {
             _ = try await bench.rig.move(.slide, to: 600)
             XCTFail("move must refuse")
         } catch is LinkError {}
-        // Only the stop that asks for the position went out, no jog.
-        XCTAssertEqual(bench.sliderLink.written.count, sentBefore + 1)
+        // Only the stop that asks for the position and the check for a zero point went out, no jog.
+        XCTAssertEqual(bench.sliderLink.written.count, sentBefore + 2)
 
         // Jogging still works in both directions, since the estimate has no known origin.
         try await bench.rig.jog(.slide, deflection: -1)
         XCTAssertLessThan(bench.sliderLink.axes[1]?.velocity ?? 0, 0)
         try await bench.rig.jog(.slide, deflection: 0)
         XCTAssertEqual(bench.sliderLink.axes[1]?.velocity ?? 1, 0)
+    }
+
+    /// Storing point 1 is what makes the real devices count; standing on it reads as zero.
+    func testSetZeroMakesPositionsMeasured() async throws {
+        let bench = Bench()
+        bench.sliderLink.reportsPosition = false
+        bench.ponsLink.reportsPosition = false
+        try await bench.rig.connect()
+        XCTAssertFalse(bench.rig.isZeroed)
+        try await bench.rig.setZero()
+        XCTAssertTrue(bench.rig.isZeroed)
+        XCTAssertEqual(bench.rig.lastStep, [.slide: 0, .pan: 0, .tilt: 0])
+        XCTAssertTrue(bench.rig.isMeasured(.pan))
+    }
+
+    func testUncalibratedAxisIsNeverDrivenToAPosition() async throws {
+        let bench = Bench()
+        try await bench.rig.connect()
+        bench.rig.calibration[.slide]?.isProvisional = true
+        do {
+            _ = try await bench.rig.move(.slide, to: 600)
+            XCTFail("move must refuse")
+        } catch is LinkError {}
+        XCTAssertEqual(bench.sliderLink.axes[1]!.velocity, 0)
+    }
+
+    func testSampleJogCountsSteps() async throws {
+
+        let bench = Bench()
+        try await bench.rig.connect()
+        let sample = try await bench.rig.sampleJog(.slide, direction: 1, percent: 20, seconds: 0.2)
+        XCTAssertEqual(sample.speed, Zeapon.jogSpeed(.slider, percent: 20))
+        XCTAssertGreaterThan(sample.steps, 0)
+        XCTAssertEqual(bench.sliderLink.axes[1]!.velocity, 0)
+    }
+
+    /// Numbers from the first hardware session: tilt, direction 1, 2 s at speed 240, went up.
+    func testRecalibrationFromAMeasuredMove() throws {
+        XCTAssertEqual(AxisCalibration.signedStep(Bytes(hex: "ffe2229f")), -1_957_217)
+        let tilt = try XCTUnwrap(AxisCalibration.provisional[.tilt]?.recalibrated(
+            steps: -1_957_217, speed: 240, seconds: 2, direction: 1, travel: 10, towardsPositive: true))
+        XCTAssertEqual(tilt.stepsPerUnit, -195_721.7, accuracy: 0.1)
+        XCTAssertTrue(tilt.directionOneIsPositive)
+        XCTAssertFalse(tilt.isProvisional)
+        XCTAssertEqual(tilt.unitsPerSecondPerSpeed, 10.0 / 2 / 240, accuracy: 1e-9)
+        XCTAssertEqual(tilt.units(fromStep: Bytes(hex: "ffe2229f")), 10, accuracy: 1e-6)
+        XCTAssertEqual(tilt.step(fromUnits: 10), Bytes(hex: "ffe2229f"))
+        // Pan went left (the negative side) on direction 1 while its steps rose.
+        let pan = try XCTUnwrap(AxisCalibration.provisional[.pan]?.recalibrated(
+            steps: 1_943_935, speed: 324, seconds: 3, direction: 1, travel: 40, towardsPositive: false))
+        XCTAssertLessThan(pan.stepsPerUnit, 0)
+        XCTAssertFalse(pan.directionOneIsPositive)
     }
 
     func testFirmwareUpdateCannotBeSentThroughADevice() async throws {

@@ -15,24 +15,28 @@ public enum Axis: String, CaseIterable, Codable, Sendable, Identifiable {
 
 /// Everything about one axis that only a measurement on the real device can settle.
 public struct AxisCalibration: Codable, Equatable, Sendable {
-    /// GAP(units): steps per mm (slide) or per degree (pan, tilt).
+    /// Steps per mm (slide) or per degree (pan, tilt). Negative when the step count falls as the
+    /// value rises. Set by the calibration in the app; GAP(units) until then.
     public var stepsPerUnit: Double
     /// Step value shown as 0 mm / 0°.
     public var zeroStep: Double
     /// GAP(limits): travel limits in mm or degrees.
     public var range: ClosedRange<Double>
-    /// GAP(direction): true when direction 1 increases the position.
+    /// True when jog direction 1 increases the value (slide right, pan right, tilt up).
     public var directionOneIsPositive: Bool
-    /// GAP(speed-unit): mm/s or °/s for a speed value of 1.
+    /// mm/s or °/s for a speed value of 1.
     public var unitsPerSecondPerSpeed: Double
+    /// True while the numbers are guesses: positions are rough and travel limits are not enforced.
+    public var isProvisional = false
 
     public init(stepsPerUnit: Double, zeroStep: Double, range: ClosedRange<Double>,
-                directionOneIsPositive: Bool = true, unitsPerSecondPerSpeed: Double) {
+                directionOneIsPositive: Bool = true, unitsPerSecondPerSpeed: Double, isProvisional: Bool = false) {
         self.stepsPerUnit = stepsPerUnit
         self.zeroStep = zeroStep
         self.range = range
         self.directionOneIsPositive = directionOneIsPositive
         self.unitsPerSecondPerSpeed = unitsPerSecondPerSpeed
+        self.isProvisional = isProvisional
     }
 
     /// Placeholder values that match the simulator. Replace with measured ones.
@@ -42,14 +46,47 @@ public struct AxisCalibration: Codable, Equatable, Sendable {
         .tilt: AxisCalibration(stepsPerUnit: 100, zeroStep: 1_000_000, range: -45...45, unitsPerSecondPerSpeed: 0.03),
     ]
 
-    /// GAP(step-order): positions are read as unsigned big-endian.
+    /// For the real slider and head until they are calibrated. Directions and step rates were
+    /// measured on 2026-12-14 (AXIS fw 1.4.4, PONS fw 1.6.3); steps per mm and per degree are guesses.
+    /// Steps count from the stored zero point, so zero is wherever the rig stood when it was set.
+    public static let provisional: [Axis: AxisCalibration] = [
+        // direction 1 = right, steps rise; about 4050 steps/s per speed unit
+        .slide: AxisCalibration(stepsPerUnit: 80_000, zeroStep: 0, range: -1200...1200,
+                                unitsPerSecondPerSpeed: 4050.0 / 80_000, isProvisional: true),
+        // direction 1 = left, steps rise; about 2000 steps/s per speed unit
+        .pan: AxisCalibration(stepsPerUnit: -60_000, zeroStep: 0, range: -180...180,
+                              directionOneIsPositive: false, unitsPerSecondPerSpeed: 2000.0 / 60_000, isProvisional: true),
+        // direction 1 = up, steps fall; about 4080 steps/s per speed unit
+        .tilt: AxisCalibration(stepsPerUnit: -200_000, zeroStep: 0, range: -90...90,
+                               unitsPerSecondPerSpeed: 4080.0 / 200_000, isProvisional: true),
+    ]
+
+    /// Positions are signed, big-endian (measured: tilt reported fff4f6bf after moving up).
+    public static func signedStep(_ step: Bytes) -> Int {
+        Int(Int32(bitPattern: step.reduce(UInt32(0)) { $0 << 8 | UInt32($1) }))
+    }
+
     public func units(fromStep step: Bytes) -> Double {
-        let raw = Double(step.reduce(UInt32(0)) { $0 << 8 | UInt32($1) })
-        return (raw - zeroStep) / stepsPerUnit
+        (Double(Self.signedStep(step)) - zeroStep) / stepsPerUnit
     }
 
     public func step(fromUnits units: Double) -> Bytes {
-        be32(UInt32(max(0, (units * stepsPerUnit + zeroStep).rounded())))
+        let raw = (units * stepsPerUnit + zeroStep).rounded()
+        return be32(UInt32(bitPattern: Int32(min(max(raw, Double(Int32.min)), Double(Int32.max)))))
+    }
+
+    /// The calibration that follows from one measured move: the axis jogged in `direction` at speed
+    /// value `speed` for `seconds`, the device counted `steps`, and the user measured `travel`
+    /// (mm or degrees, positive) towards the positive side (right, right, up) or away from it.
+    public func recalibrated(steps: Int, speed: Int, seconds: Double, direction: Int,
+                             travel: Double, towardsPositive: Bool) -> AxisCalibration? {
+        guard steps != 0, speed > 0, seconds > 0, travel > 0 else { return nil }
+        var result = self
+        result.stepsPerUnit = Double(steps) / (towardsPositive ? travel : -travel)
+        result.directionOneIsPositive = (direction == 1) == towardsPositive
+        result.unitsPerSecondPerSpeed = travel / seconds / Double(speed)
+        result.isProvisional = false
+        return result
     }
 
     /// Largest speed in mm/s or °/s on this axis.
@@ -74,11 +111,16 @@ public final class Rig {
         var speedValue = 0
     }
     private var motion: [Axis: Motion] = [:]
-    /// What the AXIS (fw 1.4.4) and PONS (fw 1.6.3) send in every position field, before and after
-    /// any move: a constant, not a position. Measured with the probe on 2026-12-14.
+    /// What the AXIS (fw 1.4.4) and PONS (fw 1.6.3) send as position while no point is stored in
+    /// them: a constant, not a position. Once point 1 exists they count signed steps from it, and
+    /// this same value then means "standing on point 1". Measured with the probe on 2026-12-14.
     public static let placeholderStep: Bytes = [0x00, 0x00, 0x00, 0x0f]
-    /// Axes whose device answered a stop with the placeholder: their position is only ever an estimate.
+    /// Axes whose device has no stored point to count from: their position is only an estimate.
     public private(set) var unreported: Set<Axis> = []
+    /// The device's own step count at the last stop, per axis.
+    public private(set) var lastStep: [Axis: Int] = [:]
+    /// True when every connected axis reports positions, i.e. a zero point is stored in the devices.
+    public var isZeroed: Bool { !axes.isEmpty && unreported.isDisjoint(with: axes) }
     private let now: () -> TimeInterval
 
     public init(slider: ZeaponDevice?, pons: ZeaponDevice?,
@@ -113,6 +155,38 @@ public final class Rig {
         }
         if slider?.isOpen == true, pons?.isOpen == true {
             try await link()
+        }
+        try await measureAll()
+    }
+
+    /// True when point 1 is stored on the axis, which is what its positions are counted from.
+    private func hasZeroPoint(_ axis: Axis) async throws -> Bool {
+        guard let device = device(for: axis), device.isOpen,
+              let frame = try await device.ask(Body.readPoint(index: 0), expect: ["0301"], addr: axis.addr),
+              frame.body.count >= 5 else { return false }
+        return frame.body[3] != 0 || frame.body[4] != 0          // an unset point has speed 0
+    }
+
+    /// Makes the place where the rig stands zero on every axis: clears the points stored in the
+    /// devices and stores point 1 here. From then on the devices report positions.
+    public func setZero() async throws {
+        for axis in axes { try await stop(axis) }
+        try await cleanPoints()
+        for axis in axes {
+            guard let device = device(for: axis) else { continue }
+            let frame = try await device.ask(Body.createPoint(index: 0, step: Self.placeholderStep),
+                                             expect: ["10"], addr: axis.addr)
+            guard frame?.body.hex.hasPrefix("1001") == true else {
+                throw LinkError("the \(axis.rawValue) axis did not store the zero point")
+            }
+        }
+        if slider?.isOpen == true, pons?.isOpen == true {
+            for axis in axes {                              // each device learns the other's point
+                for device in devices where device.kind != axis.device {
+                    try await device.send(Body.mapPoint(axisCode: axis.code, index: 0, step: Self.placeholderStep))
+                    try? await Task.sleep(for: device.sendGap)
+                }
+            }
         }
         try await measureAll()
     }
@@ -162,7 +236,7 @@ public final class Rig {
         let here = position(axis)
         // Never push against a limit. Without a reported position the estimate has no known origin,
         // so it cannot tell where the limits are and must not block a jog.
-        if !unreported.contains(axis),
+        if !unreported.contains(axis), !cal.isProvisional,
            (here <= cal.range.lowerBound && wanted < 0) || (here >= cal.range.upperBound && wanted > 0) {
             wanted = 0
         }
@@ -198,14 +272,50 @@ public final class Rig {
         let estimate = position(axis)
         motion[axis] = Motion(position: estimate, since: now(), measured: motion[axis]?.measured ?? false)
         guard let step = try await device.stop(addr: axis.addr) else { return nil }
+        var raw = AxisCalibration.signedStep(step)
         if step == Self.placeholderStep {
-            unreported.insert(axis)                      // keep the estimate; there is nothing to measure
-            return nil
+            guard try await hasZeroPoint(axis) else {
+                unreported.insert(axis)                  // keep the estimate; there is nothing to measure
+                return nil
+            }
+            raw = 0                                      // standing on the zero point
         }
         unreported.remove(axis)
-        let measured = cal.units(fromStep: step)
+        lastStep[axis] = raw
+        let measured = (Double(raw) - cal.zeroStep) / cal.stepsPerUnit
         motion[axis] = Motion(position: measured, since: now(), measured: true)
         return measured
+    }
+
+    /// One measured move for calibration.
+    public struct JogSample: Equatable, Sendable {
+        public let steps: Int
+        public let speed: Int
+        public let seconds: Double
+        public let direction: Int
+    }
+
+    /// Jogs the axis in `direction` at `percent` for `seconds` and returns how many steps the
+    /// device counted. Needs a zero point, since that is what makes the device count.
+    public func sampleJog(_ axis: Axis, direction: Int, percent: Double, seconds: Double) async throws -> JogSample {
+        guard let device = device(for: axis), device.isOpen else { throw LinkError("the \(axis.rawValue) axis is not connected") }
+        try await stop(axis)
+        guard !unreported.contains(axis), let before = lastStep[axis] else {
+            throw LinkError("set the zero point first: the \(axis.rawValue) axis does not report its position yet")
+        }
+        let speed = Zeapon.jogSpeed(device.kind, percent: min(percent, device.maxJogPercent))
+        let started = now()
+        try await device.jog(addr: axis.addr, direction: direction, speed: speed)
+        do {
+            try await Task.sleep(for: .seconds(seconds))
+        } catch {
+            _ = try? await stop(axis)                    // cancelled: never leave the axis running
+            throw error
+        }
+        let elapsed = now() - started
+        try await stop(axis)
+        guard let after = lastStep[axis] else { throw LinkError("no position from the \(axis.rawValue) axis after the move") }
+        return JogSample(steps: after - before, speed: speed, seconds: elapsed, direction: direction)
     }
 
     /// Stops every axis and every running programme. Works from any state; never throws.
@@ -239,6 +349,10 @@ public final class Rig {
         // again and again without ever arriving, so refuse instead of moving blind.
         if unreported.contains(axis) {
             throw LinkError("the \(axis.rawValue) axis does not report its position, so it cannot be sent to a position yet")
+        }
+        // With guessed steps per mm or degree a target could lie far outside the real travel.
+        if cal.isProvisional {
+            throw LinkError("the \(axis.rawValue) axis is not calibrated yet, so it cannot be sent to a position")
         }
         var attempts = 0
         while let here = measured, abs(goal - here) > slack, attempts < 6, now() < deadline {

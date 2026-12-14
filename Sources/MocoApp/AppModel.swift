@@ -17,6 +17,10 @@ final class AppModel: ObservableObject {
     @Published var battery: [DeviceKind: Int] = [:]
     @Published var deviceOpen: [DeviceKind: Bool] = [:]
     @Published var linked = false
+    /// True when the devices report positions (a zero point is stored in them).
+    @Published var zeroed = false
+    /// Axes whose calibration is still a guess.
+    @Published var uncalibrated: Set<Axis> = []
     @Published var cameraValues: [CameraSetting: Double] = [:]
     @Published var cameraConnected = false
     @Published var isRecording = false
@@ -73,7 +77,8 @@ final class AppModel: ObservableObject {
             pons.maxJogPercent = 30
         }
         rigKind = kind
-        rig = Rig(slider: slider, pons: pons)
+        rig = Rig(slider: slider, pons: pons,
+                  calibration: kind == .bluetooth ? CalibrationStore.load() : AxisCalibration.simulated)
         camera = SimCamera()                    // GAP(cam-transport): no real camera backend yet
         player = Player(rig: rig, camera: camera)
         player.strategy = strategy
@@ -137,6 +142,47 @@ final class AppModel: ObservableObject {
         Task { await connect() }
     }
 
+    // MARK: zero point and calibration
+
+    /// Makes the place where the rig stands zero. Clears the points stored in the devices.
+    func setZero() {
+        Task {
+            do { try await rig.setZero() } catch { message = "Couldn't set the zero point. \(error)" }
+            refresh()
+        }
+    }
+
+    /// Runs one measured calibration move; nil (with a message) if it failed.
+    func calibrationMove(_ axis: Axis, direction: Int, percent: Double, seconds: Double) async -> Rig.JogSample? {
+        guard !isBusy else { return nil }
+        do {
+            let sample = try await rig.sampleJog(axis, direction: direction, percent: percent, seconds: seconds)
+            refresh()
+            return sample
+        } catch is CancellationError {
+            refresh()
+            return nil                              // stopped by the user
+        } catch {
+            message = "The calibration move failed. \(error)"
+            refresh()
+            return nil
+        }
+    }
+
+    /// Turns a measured move and the travel the user measured into the axis calibration, and saves it.
+    func calibrate(_ axis: Axis, from sample: Rig.JogSample, travel: Double, towardsPositive: Bool) -> Bool {
+        guard let updated = rig.calibration[axis]?.recalibrated(
+            steps: sample.steps, speed: sample.speed, seconds: sample.seconds, direction: sample.direction,
+            travel: travel, towardsPositive: towardsPositive) else {
+            message = "That move can't be used: the device counted no steps, or the travel is zero."
+            return false
+        }
+        rig.calibration[axis] = updated
+        do { try CalibrationStore.save(rig.calibration) } catch { message = "Couldn't save the calibration. \(error)" }
+        Task { try? await rig.measureAll(); refresh() }
+        return true
+    }
+
     private func tick() async {
         refresh()
         guard !player.state.isBusy else { return }
@@ -157,6 +203,8 @@ final class AppModel: ObservableObject {
         deviceOpen[.slider] = rig.slider?.isOpen ?? false
         deviceOpen[.pons] = rig.pons?.isOpen ?? false
         linked = rig.isLinked
+        zeroed = rig.isZeroed
+        uncalibrated = Set(rig.calibration.filter { $0.value.isProvisional }.keys)
         cameraConnected = camera.isConnected
         isRecording = camera.isRecording
         framesTaken = camera.framesTaken

@@ -18,6 +18,10 @@ struct DevicesPanel: View {
                 Text("Slider and head are not linked.").font(.caption).foregroundStyle(.orange)
             }
 
+            if model.rigKind == .bluetooth, model.deviceOpen.values.contains(true) {
+                RigSetupSection()
+            }
+
             PanelTitle("Jog").padding(.top, 6)
             HStack(alignment: .center, spacing: 14) {
                 VStack(spacing: 4) {
