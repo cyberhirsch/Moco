@@ -2,7 +2,9 @@
 
 How Moco talks to a Sony camera, what is built, and how to run the first test on a real body.
 
-**State: written from public descriptions of the protocols and tested against a fake camera only. Nothing here has talked to a real A7C II yet.** The byte layouts are fixed by unit tests; whether the camera agrees is what the first hardware test finds out.
+**State (2026-12-14): the Wi-Fi route has connected to a real A7C II** through the SSH tunnel (Access Authen. on, camera and Mac on a phone hotspot). The owner's report: focus steps did not work, "the rest works nicely". Which of settings, picture, recording and live view were tried was not recorded, and no log of that session was kept, so each of them still counts as unconfirmed below until a log shows it. The Bluetooth remote has not connected to a camera yet.
+
+From this version on, every camera log line is also written to `~/Library/Logs/Moco/session-<start time>.log`, so a test leaves a record without copying anything.
 
 ## Two routes
 
@@ -81,10 +83,10 @@ Pairing is done by macOS when Moco subscribes to the state.
 
 Everything on hardware. In order of how likely it is to need a change:
 
-1. How the A7C II is reached at all: the SSH login (port, keyboard-interactive, algorithms) and the direct route.
+1. The direct route without SSH. (The SSH login worked on the A7C II on 2026-12-14.)
 2. The capture-done event and its timing (GAP `cam-latency`).
 3. Whether the movie button toggles on a press as assumed, or starts on "down" and stops on "up".
-4. The focus step control.
+4. The focus step control. It did nothing in the first test; the cause is not known because no log was kept. Since then Moco refuses a step with a clear message when the camera is not in manual focus, the buttons repeat while held and reach the largest step (a single small step moves a lens very little), and the log records the focus mode, whether the camera lists the control, and whether its focus position changed after the first step.
 5. Live view object header on this body.
 6. Pairing the Bluetooth remote with a Mac.
 7. Which values each mode allows (the camera says so itself; Moco disables a setting the camera marks read-only).
@@ -122,7 +124,7 @@ In Moco:
 5. Drag white balance. Expected: the camera switches to colour temperature and follows.
 6. In the Set up panel under "Try it": **Take picture**. Then switch the mode dial to movie and press **Start or stop recording** twice (start, stop).
 7. Under the picture in the middle, choose "ILCE-7CM2 over Wi-Fi" in the Picture menu. Expected: the camera's live picture.
-8. Set the lens or body to manual focus, then press the four Focus step arrows.
+8. Set the lens or body to manual focus, then press and hold each of the six Focus arrows for a second or two.
 9. Press **Copy log** in the Set up panel.
 
 Paste back:

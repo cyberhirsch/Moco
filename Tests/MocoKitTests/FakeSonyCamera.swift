@@ -20,6 +20,7 @@ final class FakeSonyCamera: @unchecked Sendable {
         var whiteBalanceMode: UInt16 = 0x0002                 // auto
         var kelvin: UInt16 = 5600
         var recording: UInt8 = 0
+        var focusMode: UInt16 = 0x0001                        // manual focus
         /// Protocol version answered in the handshake: 300 sends two choice lists, 200 one.
         var version: UInt16 = 300
         /// Answer to the first few GetExtDeviceInfo requests, as a busy camera gives.
@@ -313,6 +314,9 @@ final class FakeSonyCamera: @unchecked Sendable {
         entry(Sony.colourTemperature, type: 4, settable: true, enabled: s.whiteBalanceMode == 0x8012 ? 1 : 0,
               value: s.kelvin, range: [UInt16(2500), 9900, 100])
         entry(Sony.recordingState, type: 2, settable: false, enabled: 1, value: s.recording)
+        entry(Sony.focusMode, type: 4, settable: true, enabled: 1, value: s.focusMode,
+              choices: [UInt16(0x0001), 0x0002, 0x8004])
+        entry(Sony.focusAdjustEnabled, type: 2, settable: false, enabled: 1, value: UInt8(s.focusMode == 1 ? 1 : 0))
         entry(Sony.iso, type: 6, settable: true, enabled: 1, value: s.iso,
               choices: [UInt32(0x00FF_FFFF), 100, 200, 400, 800, 1600, 3200])
 

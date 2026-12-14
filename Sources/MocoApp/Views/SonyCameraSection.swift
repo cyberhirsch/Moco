@@ -83,20 +83,26 @@ struct SonyCameraSetup: View {
             }
             if sony.wifiStatus.isOn {
                 HStack(spacing: 6) {
-                    Text("Focus step").foregroundStyle(.secondary)
-                    Button { sony.focusStep(-4) } label: { Image(systemName: "chevron.left.2") }
-                        .accessibilityLabel("Focus much nearer")
-                    Button { sony.focusStep(-1) } label: { Image(systemName: "chevron.left") }
-                        .accessibilityLabel("Focus nearer")
-                    Button { sony.focusStep(1) } label: { Image(systemName: "chevron.right") }
-                        .accessibilityLabel("Focus farther")
-                    Button { sony.focusStep(4) } label: { Image(systemName: "chevron.right.2") }
-                        .accessibilityLabel("Focus much farther")
-                    Text("near / far, in manual focus").font(.caption).foregroundStyle(.secondary)
+                    Text("Focus").foregroundStyle(.secondary)
+                    focusButton(-7, "chevron.left.to.line", "Focus much nearer")
+                    focusButton(-3, "chevron.left.2", "Focus nearer")
+                    focusButton(-1, "chevron.left", "Focus a little nearer")
+                    focusButton(1, "chevron.right", "Focus a little farther")
+                    focusButton(3, "chevron.right.2", "Focus farther")
+                    focusButton(7, "chevron.right.to.line", "Focus much farther")
+                    Text("hold to keep moving; needs MF").font(.caption).foregroundStyle(.secondary)
                 }
                 .controlSize(.small)
             }
         }
+    }
+
+    /// One focus step per click; held down, the step repeats.
+    private func focusButton(_ notches: Int, _ symbol: String, _ label: String) -> some View {
+        Button { sony.focusStep(notches) } label: { Image(systemName: symbol) }
+            .buttonRepeatBehavior(.enabled)
+            .accessibilityLabel(label)
+            .help(label)
     }
 
     // MARK: Bluetooth

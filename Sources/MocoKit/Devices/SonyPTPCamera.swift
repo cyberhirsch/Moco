@@ -52,6 +52,8 @@ public final class SonyPTPCamera: Camera {
     private var allPropertiesParams: [UInt32] = []
     private var lastLayout = ""
     private var liveViewPrepared = false
+    private var lastFocusState = ""
+    private var focusProbe: Task<Void, Never>?
     private var liveViewComplaint: UInt16 = 0
     #if os(macOS)
     private var tunnel: SSHTunnel?
@@ -130,6 +132,9 @@ public final class SonyPTPCamera: Camera {
         client = nil
         properties = [:]
         liveViewPrepared = false
+        focusProbe?.cancel()
+        focusProbe = nil
+        lastFocusState = ""
         #if os(macOS)
         tunnel?.close()
         tunnel = nil
@@ -215,7 +220,7 @@ public final class SonyPTPCamera: Camera {
     private func describeProperties() {
         let wanted = [Sony.exposureMode, Sony.shutter, Sony.aperture, Sony.iso, Sony.whiteBalanceMode,
                       Sony.colourTemperature, Sony.focusMode, Sony.recordingState, Sony.liveViewStatus,
-                      Sony.saveDestination, Sony.batteryPercent, Sony.focusPosition]
+                      Sony.saveDestination, Sony.batteryPercent, Sony.focusPosition, Sony.focusAdjustEnabled]
         for code in wanted {
             guard let p = properties[code] else {
                 say("\(Sony.name(code)) (\(String(format: "%04X", code))): not reported")
@@ -425,8 +430,34 @@ public final class SonyPTPCamera: Camera {
     public func focusStep(_ notches: Int) async throws {
         guard isConnected else { throw LinkError("camera is not connected") }
         let step = min(max(notches, -7), 7)
+        guard step != 0 else { return }
+        let mode = properties[Sony.focusMode]?.current
+        let enabled = properties[Sony.focusAdjustEnabled]?.current
+        let listed = deviceInfo?.controls.contains(Sony.focusAdjust)
+        let state = "focus mode \(mode.map { String(format: "0x%X", $0) } ?? "not reported"), "
+            + "steps enabled \(enabled.map { String($0) } ?? "not reported"), "
+            + "control \(listed == true ? "listed" : "not listed") by the camera"
+        if state != lastFocusState {
+            lastFocusState = state
+            say("focus step: " + state)
+        }
+        // The camera takes focus steps only in manual focus; it says so itself where it reports the flag.
+        if enabled == 0 || (enabled == nil && mode != nil && mode != Sony.focusModeManual) {
+            throw LinkError("the camera only takes focus steps in manual focus. Set Focus Mode to MF on the camera or the lens.")
+        }
+        let position = properties[Sony.focusPosition]?.current
         let answer = try await op(Sony.control, [UInt32(Sony.focusAdjust)], send: Sony.encodeSigned16(step))
         guard answer.isOK else { throw refusal("the focus step", answer) }
+        if let position, focusProbe == nil {
+            // Once per connection: does the camera's own focus position follow a step?
+            focusProbe = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(700))
+                guard let self, self.isConnected else { return }
+                try? await self.refresh()
+                let now = self.properties[Sony.focusPosition]?.current
+                self.say("focus step: camera's focus position was \(position), is \(now.map { String($0) } ?? "not reported") after a step of \(step)")
+            }
+        }
     }
 
     // MARK: live view
