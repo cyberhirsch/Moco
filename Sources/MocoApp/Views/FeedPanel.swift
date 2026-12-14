@@ -4,7 +4,9 @@ import SwiftUI
 struct FeedPanel: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var renderer = FeedRenderer()
+    @StateObject private var feed = CameraFeed()
     @State private var peaking = PeakingSettings()
+    @State private var savedNote: String?
     private let clock = Timer.publish(every: 1.0 / 15, on: .main, in: .common).autoconnect()
 
     var body: some View {
@@ -17,16 +19,37 @@ struct FeedPanel: View {
                         .aspectRatio(contentMode: .fit)
                 }
                 HStack {
-                    Text(hud).font(.caption).monospacedDigit().foregroundStyle(.white)
+                    // The live picture path cannot read the camera's settings, so the demo values stay hidden.
+                    if feed.activeID == nil {
+                        Text(hud).font(.caption).monospacedDigit().foregroundStyle(.white)
+                    }
                     Spacer()
                     if model.isRecording {
                         Label("REC", systemImage: "record.circle.fill").font(.caption).foregroundStyle(.red)
                     }
-                    Text("Test scene").font(.caption).foregroundStyle(.white.opacity(0.7))
+                    Text(feed.activeName ?? "Test scene").font(.caption).foregroundStyle(.white.opacity(0.7))
                 }
                 .padding(8)
             }
             .clipShape(RoundedRectangle(cornerRadius: 6))
+
+            HStack(spacing: 12) {
+                Picker("Picture", selection: Binding(get: { feed.activeID }, set: { feed.select($0) })) {
+                    Text("Test scene").tag(String?.none)
+                    ForEach(feed.sources) { source in
+                        Text(source.name).tag(String?.some(source.id))
+                    }
+                }
+                .frame(width: 230)
+                Button("Save frame", action: saveFrame)
+                    .keyboardShortcut("s", modifiers: .command)
+                    .disabled(feed.activeID == nil)
+                    .help("Saves the current camera picture to Pictures/Moco")
+                if let savedNote {
+                    Text(savedNote).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                }
+                Spacer()
+            }
 
             HStack(spacing: 12) {
                 Toggle("Focus peaking", isOn: $peaking.enabled)
@@ -51,6 +74,12 @@ struct FeedPanel: View {
         .padding(12)
         .onReceive(clock) { _ in draw() }
         .onAppear { draw() }
+        .onChange(of: feed.problem) { _, problem in
+            if let problem {
+                model.message = problem
+                feed.problem = nil
+            }
+        }
     }
 
     private var hud: String {
@@ -59,7 +88,20 @@ struct FeedPanel: View {
             .joined(separator: "   ")
     }
 
+    private func saveFrame() {
+        do {
+            savedNote = "Saved \(try feed.saveFrame().lastPathComponent)"
+        } catch {
+            model.message = "Couldn't save the frame: \(error)"
+        }
+    }
+
     private func draw() {
+        if feed.activeID != nil {
+            // Keep the last picture until the camera delivers its first frame.
+            if let image = feed.currentImage() { renderer.show(image, peaking: peaking) }
+            return
+        }
         func unit(_ axis: Axis) -> Double {
             let range = model.range(.axis(axis))
             let span = range.upperBound - range.lowerBound

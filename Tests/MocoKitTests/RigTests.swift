@@ -81,6 +81,30 @@ final class RigTests: XCTestCase {
         XCTAssertEqual(tilt ?? 0, -3, accuracy: 0.2)
     }
 
+    /// The real AXIS and PONS answer every stop with the placeholder step.
+    func testDeviceWithoutPositionIsNeverDrivenToAPosition() async throws {
+        let bench = Bench()
+        bench.sliderLink.reportsPosition = false
+        bench.ponsLink.reportsPosition = false
+        try await bench.rig.connect()
+        XCTAssertEqual(bench.rig.unreported, [.slide, .pan, .tilt])
+        XCTAssertFalse(bench.rig.isMeasured(.slide))
+
+        let sentBefore = bench.sliderLink.written.count
+        do {
+            _ = try await bench.rig.move(.slide, to: 600)
+            XCTFail("move must refuse")
+        } catch is LinkError {}
+        // Only the stop that asks for the position went out, no jog.
+        XCTAssertEqual(bench.sliderLink.written.count, sentBefore + 1)
+
+        // Jogging still works in both directions, since the estimate has no known origin.
+        try await bench.rig.jog(.slide, deflection: -1)
+        XCTAssertLessThan(bench.sliderLink.axes[1]?.velocity ?? 0, 0)
+        try await bench.rig.jog(.slide, deflection: 0)
+        XCTAssertEqual(bench.sliderLink.axes[1]?.velocity ?? 1, 0)
+    }
+
     func testFirmwareUpdateCannotBeSentThroughADevice() async throws {
         let bench = Bench()
         try await bench.slider.open()

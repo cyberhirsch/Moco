@@ -22,6 +22,9 @@ public enum CameraSetting: String, CaseIterable, Codable, Sendable, Identifiable
 
     /// Shutter is in seconds, aperture an f-number, white balance in Kelvin, focus 0...1 (near to far).
     public func format(_ value: Double) -> String {
+        // A value the camera has not reported yet (0, NaN, infinite) has no meaningful text,
+        // and converting it to Int would trap.
+        guard value.isFinite, self == .focus || value > 0 else { return "–" }
         switch self {
         case .shutter:
             return value >= 0.4 ? String(format: "%g s", (value * 10).rounded() / 10)

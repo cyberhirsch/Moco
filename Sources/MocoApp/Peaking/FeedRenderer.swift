@@ -32,6 +32,14 @@ final class FeedRenderer: ObservableObject {
              dark: CIColor(red: 0.42, green: 0.22, blue: 0.16), light: CIColor(red: 0.70, green: 0.42, blue: 0.30), check: 9),
     ]
 
+    /// Shows a frame from a real camera, scaled down for the panel, with peaking on top.
+    func show(_ image: CIImage, peaking: PeakingSettings) {
+        let scale = min(1, 1280 / max(image.extent.width, 1))
+        let small = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let output = Peaking.apply(to: small, settings: peaking)
+        frame = context.createCGImage(output, from: small.extent)
+    }
+
     /// `slide` 0...1 along the rail, `pan` and `tilt` -1...1 of their range, `focus` 0...1.
     func render(slide: Double, pan: Double, tilt: Double, focus: Double, peaking: PeakingSettings) {
         var image = CIImage(color: CIColor(red: 0.10, green: 0.11, blue: 0.13)).cropped(to: extent)

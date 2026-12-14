@@ -74,6 +74,11 @@ public final class Rig {
         var speedValue = 0
     }
     private var motion: [Axis: Motion] = [:]
+    /// What the AXIS (fw 1.4.4) and PONS (fw 1.6.3) send in every position field, before and after
+    /// any move: a constant, not a position. Measured with the probe on 2026-12-14.
+    public static let placeholderStep: Bytes = [0x00, 0x00, 0x00, 0x0f]
+    /// Axes whose device answered a stop with the placeholder: their position is only ever an estimate.
+    public private(set) var unreported: Set<Axis> = []
     private let now: () -> TimeInterval
 
     public init(slider: ZeaponDevice?, pons: ZeaponDevice?,
@@ -155,8 +160,11 @@ public final class Rig {
         guard let device = device(for: axis), device.isOpen, let cal = calibration[axis] else { return }
         var wanted = rate
         let here = position(axis)
-        if (here <= cal.range.lowerBound && wanted < 0) || (here >= cal.range.upperBound && wanted > 0) {
-            wanted = 0                                   // never push against a limit
+        // Never push against a limit. Without a reported position the estimate has no known origin,
+        // so it cannot tell where the limits are and must not block a jog.
+        if !unreported.contains(axis),
+           (here <= cal.range.lowerBound && wanted < 0) || (here >= cal.range.upperBound && wanted > 0) {
+            wanted = 0
         }
         let speed = min(Int((abs(wanted) / cal.unitsPerSecondPerSpeed).rounded()),
                         Zeapon.jogSpeed(device.kind, percent: device.maxJogPercent))
@@ -190,6 +198,11 @@ public final class Rig {
         let estimate = position(axis)
         motion[axis] = Motion(position: estimate, since: now(), measured: motion[axis]?.measured ?? false)
         guard let step = try await device.stop(addr: axis.addr) else { return nil }
+        if step == Self.placeholderStep {
+            unreported.insert(axis)                      // keep the estimate; there is nothing to measure
+            return nil
+        }
+        unreported.remove(axis)
         let measured = cal.units(fromStep: step)
         motion[axis] = Motion(position: measured, since: now(), measured: true)
         return measured
@@ -222,6 +235,11 @@ public final class Rig {
         let floor = cal.unitsPerSecondPerSpeed * Double(Zeapon.jogSpeed(device.kind, percent: 1))
         let deadline = now() + timeout
         var measured = try await stop(axis)
+        // This loop steers by the reported position. A device that reports none would be driven
+        // again and again without ever arriving, so refuse instead of moving blind.
+        if unreported.contains(axis) {
+            throw LinkError("the \(axis.rawValue) axis does not report its position, so it cannot be sent to a position yet")
+        }
         var attempts = 0
         while let here = measured, abs(goal - here) > slack, attempts < 6, now() < deadline {
             attempts += 1

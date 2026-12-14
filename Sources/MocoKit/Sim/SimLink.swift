@@ -52,6 +52,8 @@ public final class SimLink: Link {
     public let kind: DeviceKind
     public var onData: ((Bytes) -> Void)?
     public var replyDelay: Duration = .milliseconds(20)
+    /// False to behave like the real devices measured so far: every position field is the placeholder.
+    public var reportsPosition = true
     /// GAP(back-to-start): fixed travel time to the first point.
     public var travelTime: Double = 0.4
     public private(set) var written: [Bytes] = []
@@ -105,7 +107,7 @@ public final class SimLink: Link {
     }
 
     private func positionReply(_ addr: UInt8, _ axis: SimAxis) {
-        reply(addr, [addr == 1 ? 0x03 : 0x02] + axis.step(now()))
+        reply(addr, [addr == 1 ? 0x03 : 0x02] + (reportsPosition ? axis.step(now()) : Rig.placeholderStep))
     }
 
     // MARK: incoming

@@ -21,6 +21,6 @@
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>Moco connects to the slider and head over Bluetooth.</string>
     <key>NSCameraUsageDescription</key>
-    <string>Moco shows this Mac's camera as a stand-in feed in the demo rig.</string>
+    <string>Moco shows the live picture from a connected camera.</string>
 </dict>
 </plist>
