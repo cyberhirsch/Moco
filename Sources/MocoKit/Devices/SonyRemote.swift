@@ -117,7 +117,7 @@ public final class RemoteTriggerCamera: Camera {
     public var name: String { settings?.name ?? "Sony camera (Bluetooth remote)" }
     public var isConnected: Bool { remote.isConnected }
     public var isRecording: Bool { remote.isRecording ?? settings?.isRecording ?? assumedRecording }
-    public var focusIsAbsolute: Bool { false }
+    public var focusIsAbsolute: Bool { settings?.focusIsAbsolute ?? false }
 
     // The connections are opened and closed by whoever made them.
     public func connect() async throws {}

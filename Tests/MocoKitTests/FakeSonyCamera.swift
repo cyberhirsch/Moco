@@ -21,6 +21,11 @@ final class FakeSonyCamera: @unchecked Sendable {
         var kelvin: UInt16 = 5600
         var recording: UInt8 = 0
         var focusMode: UInt16 = 0x0001                        // manual focus
+        /// The lens position the camera reports, 0...100.
+        var focusPosition: UInt8 = 57
+        /// Whether the lens follows focus steps, and whether "farther" raises the reported position.
+        var focusMoves = true
+        var farRaisesPosition = true
         /// Protocol version answered in the handshake: 300 sends two choice lists, 200 one.
         var version: UInt16 = 300
         /// Answer to the first few GetExtDeviceInfo requests, as a busy camera gives.
@@ -245,6 +250,11 @@ final class FakeSonyCamera: @unchecked Sendable {
 
     private func press(_ code: UInt16, _ data: Data) {
         let down = data.le16(0) == 2
+        if code == Sony.focusAdjust, state.focusMode == 1, state.focusMoves, let raw = data.le16(0) {
+            let step = Int(Int16(bitPattern: raw)) * (state.farRaisesPosition ? 1 : -1)
+            state.focusPosition = UInt8(min(max(Int(state.focusPosition) + step, 0), 100))
+            return
+        }
         if code == Sony.movieButton, down {
             state.recording = state.recording == 1 ? 0 : 1
         }
@@ -316,7 +326,10 @@ final class FakeSonyCamera: @unchecked Sendable {
         entry(Sony.recordingState, type: 2, settable: false, enabled: 1, value: s.recording)
         entry(Sony.focusMode, type: 4, settable: true, enabled: 1, value: s.focusMode,
               choices: [UInt16(0x0001), 0x0002, 0x8004])
-        entry(Sony.focusAdjustEnabled, type: 2, settable: false, enabled: 1, value: UInt8(s.focusMode == 1 ? 1 : 0))
+        // As the A7C II sends them: a position that is valid but read only, and a steps-enabled flag
+        // that is 0 and not valid even in manual focus.
+        entry(Sony.focusPosition, type: 2, settable: false, enabled: 2, value: s.focusPosition, range: [UInt8(0), 100, 1])
+        entry(Sony.focusAdjustEnabled, type: 2, settable: false, enabled: 0, value: UInt8(0))
         entry(Sony.iso, type: 6, settable: true, enabled: 1, value: s.iso,
               choices: [UInt32(0x00FF_FFFF), 100, 200, 400, 800, 1600, 3200])
 

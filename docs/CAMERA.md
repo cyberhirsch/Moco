@@ -2,9 +2,17 @@
 
 How Moco talks to a Sony camera, what is built, and how to run the first test on a real body.
 
-**State (2026-12-14): the Wi-Fi route has connected to a real A7C II** through the SSH tunnel (Access Authen. on, camera and Mac on a phone hotspot). The owner's report: focus steps did not work, "the rest works nicely". Which of settings, picture, recording and live view were tried was not recorded, and no log of that session was kept, so each of them still counts as unconfirmed below until a log shows it. The Bluetooth remote has not connected to a camera yet.
+**State (2026-12-14): the Wi-Fi route works against a real A7C II** through the SSH tunnel (Access Authen. on, camera and Mac on a phone hotspot). Seen in the session log of that test:
 
-From this version on, every camera log line is also written to `~/Library/Logs/Moco/session-<start time>.log`, so a test leaves a record without copying anything.
+- SSH login, PTP/IP init, OpenSession and the three handshake steps all answered OK; the camera calls itself "ILCE-7CM2" and speaks protocol version 300 (333 properties, 48 controls).
+- The all-properties list read cleanly: 333 of 333 entries, two choice lists per entry.
+- Shutter, aperture, ISO, white balance mode and colour temperature arrived with plausible values and choice lists.
+- Live view: object info 82 bytes, then pictures of about 47 kB; the header gives offset and size as implemented.
+- Focus: mode `500A` = 1 in manual focus; position `D24C` is a readout 0...100 (valid, read only); the "steps enabled" flag `D235` is 0 and marked not valid even in manual focus; the step control `D2D1` is in the camera's control list.
+
+The owner's report for that session: "the rest works nicely" apart from focus. Setting values, taking a picture and recording do not appear in a kept log yet, so they are reported as working but not logged. **No focus step has reached the camera so far**: the first build's steps did nothing visible, the second refused the step because of the `D235` flag. What the camera answers to a step is still open. The Bluetooth remote has not connected to a camera yet.
+
+Every camera log line is written to `~/Library/Logs/Moco/session-<start time>.log`, so a test leaves a record without copying anything.
 
 ## Two routes
 
@@ -15,13 +23,13 @@ From this version on, every camera log line is also written to `~/Library/Logs/M
 | Take a picture | yes | yes |
 | Start and stop recording | yes | yes (one button, toggles) |
 | Live picture | yes, as a picture source in the feed | no |
-| Focus | steps nearer and farther only, not keyframed | nearer and farther while held |
+| Focus | steps nearer and farther; a position 0...100 is read back, and once a step has been seen to move it, Moco steps to a wanted position (keyframes) | nearer and farther while held |
 | Zoom, AF-ON | no | yes |
 | Camera states | all properties, twice a second | focus locked, shutter, recording |
 
 Both can be open at once. Then the settings go over Wi-Fi, and a switch decides whether pictures and recording go through Wi-Fi or Bluetooth.
 
-Focus is not absolute on either route, so the Focus track is shown disabled with the reason while a Sony camera is connected.
+Focus over Wi-Fi: the camera takes steps and reports a position. After the first step by hand that visibly changes the position, Moco knows which way the lens runs and the Focus slider and track become usable: a wanted position is reached by stepping towards it (large steps far away, single steps close by) until the readout is within one unit. Until then, and outside manual focus, the Focus track is disabled with the reason. Setting a focus position returns at once and the lens follows; a timelapse frame does not wait for it beyond the settle time.
 
 ## Where the code is
 
@@ -64,6 +72,7 @@ Then, on the command connection:
 | Half press, release | 0xD2C1, 0xD2C2 | button |
 | Movie button | 0xD2C8 | button |
 | Focus step | 0xD2D1 | signed 16 bit, -7 (near) ... 7 (far) |
+| Focus position | 0xD24C | 8 bit readout, 0 ... 100 |
 | Capture done | event 0xC206 | |
 
 A picture is: half press down, release down, release up, half press up, then wait for event 0xC206 (for the exposure time plus 3 s; if none comes, Moco logs it and carries on). Recording is: movie button down, up, then wait for the recording state to change.
@@ -86,7 +95,7 @@ Everything on hardware. In order of how likely it is to need a change:
 1. The direct route without SSH. (The SSH login worked on the A7C II on 2026-12-14.)
 2. The capture-done event and its timing (GAP `cam-latency`).
 3. Whether the movie button toggles on a press as assumed, or starts on "down" and stops on "up".
-4. The focus step control. It did nothing in the first test; the cause is not known because no log was kept. Since then Moco refuses a step with a clear message when the camera is not in manual focus, the buttons repeat while held and reach the largest step (a single small step moves a lens very little), and the log records the focus mode, whether the camera lists the control, and whether its focus position changed after the first step.
+4. The focus step control: what the camera answers, how far one step moves the position, and whether stepping to a position is accurate and repeatable enough for keyframes.
 5. Live view object header on this body.
 6. Pairing the Bluetooth remote with a Mac.
 7. Which values each mode allows (the camera says so itself; Moco disables a setting the camera marks read-only).
