@@ -1,7 +1,27 @@
 # Gap report
 
 Every place where the app runs on an assumption instead of a measurement. Each is marked `// GAP(<id>)` in code.
-All gaps are **open**: nothing has been tested on hardware yet.
+First hardware session: 2026-12-14, AXIS slider firmware 1.4.4 with one PONS (firmware 1.6.3, mounted as tilt), probe logs in `probe/logs/`. Results are in the next section; gaps not listed there are still **open**.
+
+## Measured on hardware (2026-12-14)
+
+| Id | Result | State |
+|---|---|---|
+| `names` | Advertised as `ZP-AXIS Slider` and ` PONS Pan` (leading space). Services and characteristics as assumed. Extra, unused: the PONS has a second write characteristic `ff04`; the slider exposes `fef5` (firmware update, never touched). | closed |
+| `reply-addr` | Replies to `00` commands carry address `00`. | closed |
+| `battery` | Slider `0x39`, PONS `0x42`. Not yet compared with the devices' displays, so plain number (57 %, 66 %) versus decimal digits (39 %, 42 %) is undecided. | open |
+| `step-order`, `units`, `limits`, `absolute-step` | **The devices do not report a position.** Every position field (stop reply, `1f 10` update, on slide, pan and tilt) is the constant `00 00 00 0f`, before and after jogs and after moving with the hardware controls. Byte order, steps per unit and limits cannot be read from it. `Rig` now treats this value as "no position" and refuses position moves. | answered: not available |
+| `jog-keepalive` | Not needed. One jog frame kept the slide moving for the full 2 s until the stop. | closed |
+| `position-feedback` | None while moving, none after stopping (see above). Releasing a hardware control sends the same frames as an app stop: the stop reply plus one `1f 10` per axis. | closed |
+| `direction` | Not recorded yet for any axis. | open |
+| `speed-unit` | Slide moves at 15 % (speed value 156). At 5 % (48) for 0.5 s no movement was noticed; not measured. No mm/s or degrees/s figure yet. | open |
+| jog frames | Slide `S: 01 02 DD 00 SH SL`, pan `S: 02 02 DD 00 SH SL`, tilt `H: 02 DD 00 SH SL` all move their axis as documented (combination B). | confirmed |
+| PONS speed level | `fe 07` gets no reply from the PONS. | new finding |
+| connect burst | Right after notifications are enabled the slider repeats its last notification about ten times with address `00`. Harmless, but a reply matcher must not take it for the answer to the first command. | new finding |
+
+Not exercised yet: link handshake (`link-handshake`), firmware points and runs (`start-skew`, `back-to-start`, `play-time`), speed stream (`jog-rate`), link loss.
+
+## Open assumptions
 
 To close one: change the marked place, replace the simulated value with the measured one, and add a test with the bytes recorded by the probe.
 
