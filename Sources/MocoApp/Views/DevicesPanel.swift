@@ -14,6 +14,7 @@ struct DevicesPanel: View {
                 toggle(.pons)
             }
             deviceRow(model.camera.name, open: model.cameraConnected, detail: model.isRecording ? "REC" : "", action: nil)
+            SonyCameraSection()
             if model.deviceOpen[.slider] == true, model.deviceOpen[.pons] == true, !model.linked {
                 Text("Slider and head are not linked.").font(.caption).foregroundStyle(.orange)
             }

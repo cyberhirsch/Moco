@@ -17,7 +17,9 @@ Early. **Nothing here has been tested on hardware yet.**
 | Hardware probe (Python, [probe/](probe/README.md)) | Works against its simulator; first hardware test pending |
 | macOS app on the simulated demo rig | Builds and passes its tests in CI; not yet reviewed on screen |
 | macOS app on the real slider and head over Bluetooth | Written, never run against hardware |
-| Sony camera control (FX30, A7C II, A7 III) | Planned; the camera is simulated for now |
+| Sony camera control over Wi-Fi (A7C II): shutter, aperture, ISO, white balance, trigger, record, live view ([docs/CAMERA.md](docs/CAMERA.md)) | Written from public protocol descriptions, tested against a fake camera only, never run against a camera |
+| Sony Bluetooth remote (A7C II): shutter, record, AF-ON, focus, zoom | Written, never run against a camera |
+| Sony camera over USB, other bodies (FX30, A7 III), absolute focus | Planned |
 
 The protocol was worked out from the vendor's Android app for interoperability with hardware we own. It is unofficial and may be wrong in places. Use at your own risk, and keep a hand near the power switch.
 
@@ -33,6 +35,7 @@ A macOS app (Swift, SwiftUI, macOS 14 or later). It opens on a **demo rig**: a s
 - Timeline with one track per axis and per camera setting. Edit the curves: drag keyframes, choose linear, ease, bezier or hold, Option-click to add a keyframe.
 - Keyframe every camera setting: shutter, aperture, ISO, white balance, focus.
 - Camera feed with focus peaking (on the demo rig: a test scene that reacts to position and focus).
+- "Sony camera" in the devices panel connects a real camera over Wi-Fi or as a Bluetooth remote in place of the simulated one. Unconfirmed on a camera; the steps for a first test are in [docs/CAMERA.md](docs/CAMERA.md).
 - Preview, run and record, timelapse (move, settle, shoot), and a Stop all button (Esc).
 - Switch the rig to "Zeapon over Bluetooth" to drive the real slider and PONS. That path is written from the protocol spec and has never run against hardware.
 
@@ -46,7 +49,7 @@ swift run Moco
 
 What is assumed instead of measured is listed in [docs/GAPS.md](docs/GAPS.md).
 
-Not done yet: real camera backends (the camera is simulated on both rigs), the Mac's own camera as a feed source, a signed .app bundle.
+Not done yet: a camera test on hardware, camera control over USB, repeatable (absolute) focus on a real camera, a signed .app bundle.
 
 ## What is here
 
@@ -58,6 +61,7 @@ Not done yet: real camera backends (the camera is simulated on both rigs), the M
 | [PLAN.md](PLAN.md) | Goals, architecture, phases, risks |
 | [TASK.md](TASK.md) | Build task for the macOS app |
 | [docs/PROTOCOL.md](docs/PROTOCOL.md) | Zeapon AXIS and PONS Bluetooth LE protocol, as read from the app code |
+| [docs/CAMERA.md](docs/CAMERA.md) | Sony camera control over Wi-Fi and Bluetooth: what is built, the protocol as implemented, first hardware test |
 | [docs/GAPS.md](docs/GAPS.md) | Every assumption waiting for a test result |
 | [probe/](probe/README.md) | Python scripts to test the protocol on real hardware, with a simulator |
 

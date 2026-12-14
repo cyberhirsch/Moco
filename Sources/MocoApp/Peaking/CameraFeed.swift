@@ -3,8 +3,9 @@ import CoreImage
 import SwiftUI
 
 /// Live picture from a camera the Mac sees as a video device: a Sony body in USB Streaming mode,
-/// an HDMI capture card, or the built-in camera.
-/// Picture only: camera settings and the trigger are not reachable on this path. GAP(cam-liveview).
+/// an HDMI capture card, or the built-in camera. Picture only: camera settings and the trigger are
+/// not reachable on this path. A camera connected over Wi-Fi is offered as one more source, with
+/// its live view pictures fetched one by one. GAP(cam-liveview).
 final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSampleBufferDelegate, @unchecked Sendable {
     struct Source: Identifiable, Hashable {
         let id: String
@@ -22,6 +23,11 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
     private var latest: CIImage?
     private let context = CIContext()
     private var observers: [NSObjectProtocol] = []
+    /// Source id of the camera connected over the network.
+    static let networkID = "moco.network-live-view"
+    private var networkName: String?
+    private var networkFetch: (@MainActor () async -> Data?)?
+    private var networkTask: Task<Void, Never>?
 
     override init() {
         super.init()
@@ -46,14 +52,46 @@ final class CameraFeed: NSObject, ObservableObject, AVCaptureVideoDataOutputSamp
         let found = AVCaptureDevice.DiscoverySession(deviceTypes: [.external, .builtInWideAngleCamera],
                                                      mediaType: .video, position: .unspecified).devices
         sources = found.map { Source(id: $0.uniqueID, name: $0.localizedName) }
+            + (networkName.map { [Source(id: Self.networkID, name: $0)] } ?? [])
         if let activeID, !sources.contains(where: { $0.id == activeID }) {
             select(nil)
             problem = "The camera was disconnected."
         }
     }
 
+    /// Offers a camera connected over the network as a source, or withdraws it with nil.
+    /// `fetch` returns one JPEG picture, or nil when the camera has none ready.
+    @MainActor
+    func setNetworkSource(name: String?, fetch: (@MainActor () async -> Data?)?) {
+        networkName = name
+        networkFetch = fetch
+        if name == nil, activeID == Self.networkID { select(nil) }
+        refresh()
+    }
+
+    @MainActor
+    private func startNetwork() {
+        queue.async { [session] in session.stopRunning() }
+        setLatest(nil)
+        activeID = Self.networkID
+        networkTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled, let self, let fetch = self.networkFetch {
+                if let data = await fetch(), !Task.isCancelled, let image = CIImage(data: data) {
+                    self.setLatest(image)
+                }
+                try? await Task.sleep(for: .milliseconds(40))
+            }
+        }
+    }
+
     /// Starts the given source, or stops the feed with nil.
     func select(_ id: String?) {
+        networkTask?.cancel()
+        networkTask = nil
+        if id == Self.networkID {
+            Task { @MainActor in startNetwork() }
+            return
+        }
         guard let id else {
             activeID = nil
             queue.async { [session] in session.stopRunning() }

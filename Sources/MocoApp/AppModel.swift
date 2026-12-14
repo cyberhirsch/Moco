@@ -42,6 +42,8 @@ final class AppModel: ObservableObject {
     private(set) var rig: Rig
     private(set) var camera: Camera
     private(set) var player: Player
+    /// Connections to a real Sony camera; while it has one, `camera` is that instead of the simulated one.
+    let sony = SonyController()
     var rigName: String { rigKind.rawValue }
 
     /// Control deflections -1...1 the user is holding right now.
@@ -57,6 +59,7 @@ final class AppModel: ObservableObject {
         camera = SimCamera()
         player = Player(rig: rig, camera: camera)
         build(.demo)
+        sony.model = self
     }
 
     private func build(_ kind: RigKind) {
@@ -74,7 +77,8 @@ final class AppModel: ObservableObject {
         }
         rigKind = kind
         rig = Rig(slider: slider, pons: pons)
-        camera = SimCamera()                    // GAP(cam-transport): no real camera backend yet
+        // GAP(cam-transport): simulated until a Sony camera is connected in the camera section.
+        if camera is SimCamera { camera = SimCamera() }
         player = Player(rig: rig, camera: camera)
         player.strategy = strategy
         for device in [slider, pons] {
@@ -91,7 +95,7 @@ final class AppModel: ObservableObject {
             jogApplied = [:]
             await player.stop()
             await rig.disconnect()
-            await camera.disconnect()
+            if camera is SimCamera { await camera.disconnect() }
             battery = [:]
             build(kind)
             await connect()
@@ -167,6 +171,23 @@ final class AppModel: ObservableObject {
         playerState = player.state
         if player.state.isBusy { playhead = player.time }
         if case .failed(let reason) = player.state { message = "Playback stopped: \(reason)" }
+    }
+
+    /// Swaps the camera the panels and the player use; nil goes back to the simulated one.
+    func useCamera(_ replacement: Camera?) {
+        let next = replacement ?? SimCamera()
+        camera = next
+        player.camera = next
+        whiteBalanceLocked = false
+        Task {
+            if replacement == nil { try? await next.connect() }
+            refresh()
+        }
+    }
+
+    func appendLog(_ line: String) {
+        logLines.append(line)
+        if logLines.count > 400 { logLines.removeFirst(200) }
     }
 
     private func append(_ entry: LogEntry) {
