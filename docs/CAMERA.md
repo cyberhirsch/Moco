@@ -93,11 +93,11 @@ Everything on hardware. In order of how likely it is to need a change:
 
 About 15 minutes. You need the camera, a lens, a card, and a network both the Mac and the camera can join.
 
-**Network.** A camera cannot join a university or company Wi-Fi that asks for a personal login. Simplest: switch on the personal hotspot of a phone and connect both the Mac and the camera to it. Menu names below are from Sony's help guide for this generation and may differ slightly on the body; please note where they do.
+**Network.** The Mac and the camera join the same access point. Two things can stop that on a university or company network: the camera cannot join a Wi-Fi that asks for a personal login (user name and password), and some networks block traffic between devices. Check the second after step 2 with `ping <camera address>` in Terminal; if there is no answer, use a phone's personal hotspot for both instead. Menu names below are from Sony's help guide for this generation and may differ slightly on the body; please note where they do.
 
 On the camera:
 
-1. MENU > Network > Wi-Fi > Wi-Fi Connect: On. Access Point Set.: choose the hotspot, enter its password.
+1. MENU > Network > Wi-Fi > Wi-Fi Connect: On. Access Point Set.: choose the access point the Mac is on, enter its password.
 2. MENU > Network > Wi-Fi > Display Wi-Fi Info: write down the IP address.
 3. MENU > Network > Cnct./Remote Sht. > Remote Shoot Function > Remote Shooting: On. (Older menus call it PC Remote Function > PC Remote. If it asks for a connection method, choose Wi-Fi access point, not USB.)
 4. In the same place, Still Img. Save Dest.: Camera Only. Otherwise the camera waits for the computer to collect each picture.
