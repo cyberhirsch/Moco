@@ -38,6 +38,8 @@ public enum Sony {
     public static let liveViewStatus: UInt16 = 0xD221
     public static let saveDestination: UInt16 = 0xD222
     public static let focusPosition: UInt16 = 0xD24C
+    /// 1 while the camera accepts focus steps (it is in manual focus), 0 while it does not.
+    public static let focusAdjustEnabled: UInt16 = 0xD235
 
     // Controls
     public static let halfPress: UInt16 = 0xD2C1
@@ -311,6 +313,7 @@ public enum Sony {
         case liveViewStatus: return "live view status"
         case saveDestination: return "save destination"
         case focusPosition: return "focus position"
+        case focusAdjustEnabled: return "focus steps enabled"
         case halfPress: return "half press"
         case release: return "release"
         case movieButton: return "movie button"

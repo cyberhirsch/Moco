@@ -343,6 +343,7 @@ final class AppModel: ObservableObject {
 
     func appendLog(_ line: String) {
         logLines.append(line)
+        logFile.write(line)
         if logLines.count > 400 { logLines.removeFirst(200) }
     }
 
