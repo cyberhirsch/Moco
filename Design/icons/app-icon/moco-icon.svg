@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Moco app icon: the letter M drawn as one motion path in the axis colours (slide blue, pan teal,
+       tilt orange), with a keyframe at its turning point. macOS grid: 824 px rounded square, 100 px inset. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3d424e"/><stop offset="1" stop-color="#14161b"/></linearGradient>
+    <linearGradient id="rim" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".22"/><stop offset=".25" stop-color="#fff" stop-opacity="0"/></linearGradient>
+    <linearGradient id="m" gradientUnits="userSpaceOnUse" x1="216" y1="0" x2="808" y2="0"><stop offset="0" stop-color="#0a84ff"/><stop offset=".5" stop-color="#40c8e0"/><stop offset="1" stop-color="#ff9f0a"/></linearGradient>
+  </defs>
+  <g fill="#000"><rect x="92" y="104" width="840" height="840" rx="194" opacity=".05"/><rect x="96" y="106" width="832" height="832" rx="190" opacity=".07"/><rect x="100" y="106" width="824" height="824" rx="186" opacity=".12"/></g>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)"/>
+  <rect x="103" y="103" width="818" height="818" rx="183" fill="none" stroke="url(#rim)" stroke-width="6"/>
+  <path d="M270 726V316L512 558L754 316V726" fill="none" stroke="url(#m)" stroke-width="108" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M512 436L634 558L512 680L390 558Z" fill="#fff" stroke="#23262d" stroke-width="34" stroke-linejoin="round"/>
+</svg>
