@@ -71,6 +71,11 @@ final class SonyController: ObservableObject {
         let address = host.trimmingCharacters(in: .whitespaces)
         guard !address.isEmpty, !wifiStatus.isBusy, wifi == nil else { return }
         let name = user.trimmingCharacters(in: .whitespaces)
+        // A login without a password is always refused, and the camera's answer reads like a wrong password.
+        if !name.isEmpty, password.isEmpty {
+            wifiStatus = .failed("Type the camera's password. It is remembered from the first connection that succeeds.")
+            return
+        }
         let login = name.isEmpty ? nil : SonyPTPCamera.Login(user: name, password: password)
         let camera = SonyPTPCamera(host: address, login: login, clientID: clientID)
         camera.log = { [weak self] line in self?.note("camera " + line) }
