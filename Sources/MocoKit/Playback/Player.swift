@@ -110,11 +110,11 @@ public final class Player {
 
     private func pose(_ shot: Shot, at time: Double) async throws {
         self.time = time
+        var targets: [Axis: Double] = [:]
         for (axis, track) in shot.motionTracks where rig.axes.contains(axis) {
-            if let target = track.value(at: time) {
-                try await rig.move(axis, to: target)
-            }
+            targets[axis] = track.value(at: time)
         }
+        try await rig.move(to: targets)                          // all axes at once
         try await applyCamera(shot, at: time, force: true)
     }
 
@@ -186,9 +186,9 @@ public final class Player {
             try await Task.sleep(for: .milliseconds(Int(1000 / max(updateRate, 1))))
         }
         try await rig.measureAll()
-        for (axis, track) in tracks {                            // land exactly on the last keyframe
-            if let target = track.value(at: shot.duration) { try await rig.move(axis, to: target) }
-        }
+        var ends: [Axis: Double] = [:]                            // land exactly on the last keyframe
+        for (axis, track) in tracks { ends[axis] = track.value(at: shot.duration) }
+        try await rig.move(to: ends)
         try await applyCamera(shot, at: shot.duration, force: true)
     }
 

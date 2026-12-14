@@ -445,6 +445,61 @@ public final class Rig {
         return measured
     }
 
+    /// Drives several axes to their positions at the same time: every axis is steered in the same
+    /// pass, each is stopped and measured as it arrives, and those that landed off target go again.
+    /// Refuses before moving anything if one of the axes cannot be sent to a position.
+    public func move(to targets: [Axis: Double], timeout: Double = 120) async throws {
+        struct Plan {
+            let goal: Double
+            let slack: Double
+            let top: Double
+            let floor: Double
+        }
+        var plans: [Axis: Plan] = [:]
+        var pending: [Axis] = []
+        for axis in Axis.allCases {
+            guard let target = targets[axis], let device = device(for: axis), let cal = calibration[axis] else { continue }
+            let measured = try await stop(axis)
+            if unreported.contains(axis) {
+                throw LinkError("the \(axis.rawValue) axis does not report its position, so it cannot be sent to a position yet")
+            }
+            if cal.isProvisional {
+                throw LinkError("the \(axis.rawValue) axis is not calibrated yet, so it cannot be sent to a position")
+            }
+            let plan = Plan(goal: min(max(target, cal.range.lowerBound), cal.range.upperBound),
+                            slack: axis == .slide ? 0.2 : 0.05,
+                            top: cal.maxRate(device.kind) * device.maxJogPercent / 100,
+                            floor: cal.unitsPerSecondPerSpeed * Double(Zeapon.jogSpeed(device.kind, percent: 1)))
+            plans[axis] = plan
+            if let measured, abs(plan.goal - measured) > plan.slack { pending.append(axis) }
+        }
+        let deadline = now() + timeout
+        var attempts = 0
+        while !pending.isEmpty, attempts < 6, now() < deadline {
+            attempts += 1
+            var running = pending
+            pending = []
+            while !running.isEmpty, now() < deadline {
+                try Task.checkCancellation()
+                for axis in running {
+                    guard let plan = plans[axis] else { continue }
+                    let error = plan.goal - position(axis)
+                    if abs(error) > plan.slack / 2 {
+                        // Proportional approach: slow down near the target so the stop lands on it.
+                        try await drive(axis, rate: min(plan.top, max(plan.floor, abs(error) * 4)) * (error > 0 ? 1 : -1))
+                        continue
+                    }
+                    running.removeAll { $0 == axis }
+                    if let measured = try await stop(axis), abs(plan.goal - measured) > plan.slack { pending.append(axis) }
+                }
+                try await Task.sleep(for: .milliseconds(20))
+            }
+            for axis in running {                            // out of time: do not leave anything running
+                try await stop(axis)
+            }
+        }
+    }
+
     // MARK: firmware points
 
     /// Stores point `index` on every axis from positions in mm / degrees.

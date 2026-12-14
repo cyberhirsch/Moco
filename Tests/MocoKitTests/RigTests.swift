@@ -81,6 +81,44 @@ final class RigTests: XCTestCase {
         XCTAssertEqual(tilt ?? 0, -3, accuracy: 0.2)
     }
 
+    func testAllAxesMoveToPositionTogether() async throws {
+        let bench = Bench()
+        try await bench.rig.connect()
+        let move = Task { @MainActor in
+            try await bench.rig.move(to: [.slide: 130, .pan: 25, .tilt: -3])
+        }
+        // While the move runs, count how many axes are under way at the same moment.
+        var mostAtOnce = 0
+        while !move.isCancelled, bench.rig.isMeasured(.slide), bench.rig.isMeasured(.pan), bench.rig.isMeasured(.tilt) {
+            try await Task.sleep(for: .milliseconds(1))             // wait for the start
+        }
+        for _ in 0..<40 {
+            mostAtOnce = max(mostAtOnce, Axis.allCases.filter { !bench.rig.isMeasured($0) }.count)
+            try await Task.sleep(for: .milliseconds(2))
+        }
+        try await move.value
+        XCTAssertEqual(mostAtOnce, 3, "slide, pan and tilt should be moving at the same time")
+        XCTAssertEqual(bench.rig.position(.slide), 130, accuracy: 0.5)
+        XCTAssertEqual(bench.rig.position(.pan), 25, accuracy: 0.2)
+        XCTAssertEqual(bench.rig.position(.tilt), -3, accuracy: 0.2)
+        for axis in Axis.allCases { XCTAssertTrue(bench.rig.isMeasured(axis)) }
+    }
+
+    func testMovingTogetherRefusesBeforeAnythingMoves() async throws {
+        let bench = Bench()
+        bench.ponsLink.reportsPosition = false                      // tilt cannot be sent to a position
+        try await bench.rig.connect()
+        let sentBefore = bench.sliderLink.written.count
+        let slideBefore = bench.rig.position(.slide)
+        do {
+            try await bench.rig.move(to: [.slide: 600, .tilt: 5])
+            XCTFail("move must refuse")
+        } catch is LinkError {}
+        // Only the stops that read the positions went out; no jog.
+        XCTAssertFalse(bench.sliderLink.written.dropFirst(sentBefore).contains { $0.count > 2 && $0[1] == 0x02 && $0[2] == 0x02 })
+        XCTAssertEqual(bench.rig.position(.slide), slideBefore, accuracy: 0.5)
+    }
+
     /// The real AXIS and PONS answer every stop with the placeholder step.
     func testDeviceWithoutPositionIsNeverDrivenToAPosition() async throws {
         let bench = Bench()
