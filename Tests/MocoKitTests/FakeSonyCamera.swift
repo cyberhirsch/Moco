@@ -294,7 +294,7 @@ final class FakeSonyCamera: @unchecked Sendable {
                           Sony.recordingState, Sony.iso]
         out.appendLE(UInt32(properties.count))
         properties.forEach { out.appendLE($0) }
-        let controls = [Sony.halfPress, Sony.release, Sony.movieButton, Sony.focusAdjust,
+        let controls = [Sony.remoteTouch, Sony.afAreaPosition, Sony.halfPress, Sony.release, Sony.movieButton, Sony.focusAdjust,
                         Sony.focusNearButton, Sony.focusFarButton]
         out.appendLE(UInt32(controls.count))
         controls.forEach { out.appendLE($0) }

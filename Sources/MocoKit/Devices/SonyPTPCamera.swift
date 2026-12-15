@@ -607,9 +607,10 @@ public final class SonyPTPCamera: Camera {
                 if focusTarget == target { focusTarget = nil }
                 continue
             }
+            // A small step moves the lens by less than one unit of the readout, so many in a row may show nothing.
             if let previous, abs(error) >= abs(previous) { stalled += 1 } else { stalled = 0 }
             previous = error
-            if stalled >= 12 {
+            if stalled >= 40 {
                 say("focus: stopped at \(Int(position)), wanted \(Int(goal.rounded())); the position no longer follows the steps")
                 focusTarget = nil
                 break
@@ -621,6 +622,53 @@ public final class SonyPTPCamera: Camera {
                 break
             }
             try? await Task.sleep(for: focusSettle)
+        }
+    }
+
+    // MARK: touch focus
+
+    /// The ways this app knows to focus on a point of the picture. GAP(cam-touch).
+    public enum TouchMethod: String, Sendable, CaseIterable {
+        case touch = "touch control D2E4"
+        case area = "autofocus area D2DC and a half press"
+    }
+
+    /// The way in use; the other is tried when the camera refuses this one.
+    public private(set) var touchMethod = TouchMethod.touch
+    public static let touchModeReason = "Click-to-focus uses the camera's autofocus. Set Focus Mode to AF on the camera, and the lens switch to AF."
+    public static let touchMissingReason = "This camera lists no control for touching the picture."
+
+    private static func code(_ method: TouchMethod) -> UInt16 {
+        method == .touch ? Sony.remoteTouch : Sony.afAreaPosition
+    }
+
+    /// Focuses on a point of the picture, x and y 0...1 from the top left. Needs autofocus.
+    /// With the touch control the camera does what its Touch Function setting says, as if its screen were touched.
+    public func touchFocus(x: Double, y: Double) async throws {
+        guard isConnected else { throw LinkError("camera is not connected") }
+        focusTarget = nil
+        let mode = properties[Sony.focusMode]?.current
+        if mode == Sony.focusModeManual { throw LinkError(Self.touchModeReason) }
+        let controls = deviceInfo?.controls ?? []
+        let listed = TouchMethod.allCases.filter { controls.contains(Self.code($0)) }
+        guard !listed.isEmpty else { throw LinkError(Self.touchMissingReason) }
+        if !listed.contains(touchMethod) { touchMethod = listed[0] }
+        let point = Sony.encodePoint(x: x, y: y)
+        say(String(format: "touch focus: %.2f, %.2f sent as %@ by the %@, focus mode %@", x, y,
+                   point.map { String(format: "%02x", $0) }.joined(separator: " "), touchMethod.rawValue,
+                   mode.map { String(format: "0x%X", $0) } ?? "not reported"))
+        var answer = try await op(Sony.control, [UInt32(Self.code(touchMethod))], send: point)
+        if !answer.isOK, let other = listed.first(where: { $0 != touchMethod }) {
+            say("touch focus: the camera refused the \(touchMethod.rawValue); trying the \(other.rawValue) from now on")
+            touchMethod = other
+            answer = try await op(Sony.control, [UInt32(Self.code(other))], send: point)
+        }
+        guard answer.isOK else { throw refusal("the touch on the picture", answer) }
+        if touchMethod == .area {
+            // Moving the area focuses nothing by itself: half press as the shutter button would.
+            try await press(Sony.halfPress, down: true)
+            try await Task.sleep(for: pressDuration * 6)
+            try await press(Sony.halfPress, down: false)
         }
     }
 

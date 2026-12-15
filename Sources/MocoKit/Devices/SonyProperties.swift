@@ -54,6 +54,16 @@ public enum Sony {
     /// Buttons that move focus one step nearer or farther.
     public static let focusNearButton: UInt16 = 0xD2D7
     public static let focusFarButton: UInt16 = 0xD2D8
+    /// A touch on the picture at (x, y), as on the camera's own screen. What it does (focus, tracking,
+    /// shutter) is the camera's Touch Function setting. GAP(cam-touch): the code is taken from the list of
+    /// controls the A7C II reports and from its own verdict events, not yet seen to focus.
+    public static let remoteTouch: UInt16 = 0xD2E4
+    public static let remoteTouchCancel: UInt16 = 0xD2E5
+    /// Moves the autofocus area to (x, y) without focusing. GAP(cam-touch).
+    public static let afAreaPosition: UInt16 = 0xD2DC
+    /// The grid touch and area positions are given on.
+    public static let touchWidth = 640
+    public static let touchHeight = 480
 
     public static let buttonUp: UInt64 = 1
     public static let buttonDown: UInt64 = 2
@@ -151,6 +161,16 @@ public enum Sony {
         guard let width = size(ofType: type), width <= 8 else { return nil }
         var out = Data()
         for index in 0..<width { out.append(UInt8((value >> (8 * UInt64(index))) & 0xFF)) }
+        return out
+    }
+
+    /// A point on the picture, 0...1 from the top left, as the 32-bit number the camera takes: x in the
+    /// upper half, y in the lower, on a 640 by 480 grid.
+    public static func encodePoint(x: Double, y: Double) -> Data {
+        let px = UInt32((min(max(x, 0), 1) * Double(touchWidth - 1)).rounded())
+        let py = UInt32((min(max(y, 0), 1) * Double(touchHeight - 1)).rounded())
+        var out = Data()
+        out.appendLE(px << 16 | py)
         return out
     }
 
@@ -332,6 +352,9 @@ public enum Sony {
         case release: return "release"
         case movieButton: return "movie button"
         case focusAdjust: return "focus step"
+        case remoteTouch: return "touch on the picture"
+        case remoteTouchCancel: return "touch cancel"
+        case afAreaPosition: return "autofocus area position"
         default: return String(format: "0x%04X", code)
         }
     }

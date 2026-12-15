@@ -547,6 +547,26 @@ final class SonyCameraTests: XCTestCase {
         XCTAssertEqual(camera.capability(.focus).unavailableReason, SonyPTPCamera.focusModeReason)
     }
 
+    func testAClickOnThePictureIsSentAsATouch() async throws {
+        let (camera, fake, log) = try await focusBench(.init(focusMode: 0x0002))
+        try await camera.touchFocus(x: 0.5, y: 1)
+        // x 320 (0x0140) in the upper half, y 479 (0x01DF) in the lower, little-endian
+        XCTAssertEqual(fake.operations.last, .init(code: 0x9207, params: [0xD2E4], data: Data(Bytes(hex: "df 01 40 01"))))
+        XCTAssertTrue(log().contains { $0.contains("touch focus: 0.50, 1.00") })
+    }
+
+    func testAClickOnThePictureIsRefusedInManualFocus() async throws {
+        let (camera, fake, _) = try await focusBench()
+        let before = fake.operations.count
+        do {
+            try await camera.touchFocus(x: 0.5, y: 0.5)
+            XCTFail("the camera is in manual focus")
+        } catch {
+            XCTAssertTrue(String(describing: error).contains("autofocus"), "\(error)")
+        }
+        XCTAssertEqual(fake.operations.count, before)
+    }
+
     func testLiveViewReturnsTheJPEG() async throws {
         let (camera, fake, _) = try await connected()
         let first = try await camera.liveViewFrame()

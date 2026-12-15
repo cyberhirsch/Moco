@@ -116,6 +116,14 @@ final class SonyController: ObservableObject {
         }
     }
 
+    /// Focus on a point of the picture, 0...1 from the top left.
+    func touchFocus(x: Double, y: Double) {
+        guard let wifi else { return }
+        Task {
+            do { try await wifi.touchFocus(x: x, y: y) } catch { model?.message = "Click-to-focus failed: \(error)" }
+        }
+    }
+
     // MARK: Bluetooth remote
 
     func connectRemote() {
